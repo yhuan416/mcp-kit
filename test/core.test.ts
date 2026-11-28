@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
+
+import { buildServer } from "../src/server.js";
+import { defineTool, invokeTool } from "../src/tool.js";
+import { ok } from "../src/result.js";
+import type { ToolContext } from "../src/types.js";
+
+const echo = defineTool<{ msg: string }>({
+  name: "echo",
+  description: "Echo a message",
+  inputSchema: z.object({ msg: z.string() }),
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  handler: async ({ msg }) => ok({ echo: msg }),
+});
+
+const hidden = defineTool<{ value: string }>({
+  name: "hidden_tool",
+  description: "Not exposed over MCP",
+  hidden: true,
+  inputSchema: z.object({ value: z.string() }),
+  handler: async ({ value }) => ok({ value }),
+});
+
+const ctx: ToolContext = {
+  transport: "stdio",
+  requestId: "1",
+  logger: { debug() {}, info() {}, warn() {}, error() {} },
+};
+
+describe("core tool contract", () => {
+  it("registers visible tools in deterministic order and hides hidden tools", async () => {
+    const server = buildServer({
+      name: "kit-core-test",
+      version: "0.1.0",
+      tools: [hidden, echo],
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+
+    const client = new Client({ name: "core-client", version: "0.1.0" }, { capabilities: {} });
+    await client.connect(clientTransport);
+
+    const tools = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(tools).toEqual(["echo"]);
+
+    const result = await client.callTool({ name: "echo", arguments: { msg: "hi" } });
+    expect(result.isError).toBe(false);
+    expect((result.content[0] as { text: string }).text).toContain("hi");
+
+    const invalid = await client.callTool({ name: "echo", arguments: {} });
+    expect(invalid.isError).toBe(true);
+    expect((invalid.content[0] as { text: string }).text.toLowerCase()).toContain("invalid");
+
+    await client.close();
+    await server.close();
+  });
+
+  it("invokes hidden tools directly through invokeTool", async () => {
+    const result = await invokeTool(hidden, { value: "x" }, ctx);
+    expect(result).toMatchObject({ ok: true, response: { value: "x" } });
+  });
+
+  it("uses INVALID_ARGUMENT for direct invokeTool validation", async () => {
+    await expect(invokeTool(hidden, {}, ctx)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+  });
+});

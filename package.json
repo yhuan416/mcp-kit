@@ -1,0 +1,100 @@
+{
+  "name": "@yhuan416/mcp-kit",
+  "version": "0.1.0",
+  "description": "Operational and interface conventions for production MCP servers: tool contracts, result envelope, health/info endpoints, auth, files, and conformance checks.",
+  "type": "module",
+  "license": "MIT",
+  "author": "yhuan416 <yhuan416@foxmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yhuan416/mcp-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yhuan416/mcp-kit/issues"
+  },
+  "homepage": "https://github.com/yhuan416/mcp-kit#readme",
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./http": {
+      "types": "./dist/http/index.d.ts",
+      "import": "./dist/http/index.js",
+      "require": "./dist/http/index.cjs"
+    },
+    "./info": {
+      "types": "./dist/info/index.d.ts",
+      "import": "./dist/info/index.js",
+      "require": "./dist/info/index.cjs"
+    },
+    "./env": {
+      "types": "./dist/env.d.ts",
+      "import": "./dist/env.js",
+      "require": "./dist/env.cjs"
+    },
+    "./testing": {
+      "types": "./dist/testing/client.d.ts",
+      "import": "./dist/testing/client.js",
+      "require": "./dist/testing/client.cjs"
+    },
+    "./conformance": {
+      "types": "./dist/testing/conformance.d.ts",
+      "import": "./dist/testing/conformance.js",
+      "require": "./dist/testing/conformance.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "docs",
+    "CHANGELOG.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint . && prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"examples/**/*.ts\"",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"examples/**/*.ts\"",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "peerDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "zod": "^4.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@modelcontextprotocol/client": {
+      "optional": true
+    },
+    "@modelcontextprotocol/node": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@types/node": "^22.10.0",
+    "eslint": "^9.39.5",
+    "prettier": "^3.9.10",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.48.0",
+    "vitest": "^4.0.0",
+    "zod": "^4.6.7"
+  }
+}

@@ -1,0 +1,127 @@
+import { createReadStream, statSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { extname, resolve, sep } from "node:path";
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".jsonl": "application/x-ndjson; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/plain; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".h264": "video/h264",
+  ".h265": "video/h265",
+  ".hevc": "video/h265",
+  ".bin": "application/octet-stream",
+};
+
+export function mimeType(path: string): string {
+  return MIME[extname(path).toLowerCase()] ?? "application/octet-stream";
+}
+
+export function resolveInside(root: string, relative: string): string | undefined {
+  const base = resolve(root);
+  const target = resolve(base, relative);
+  if (target !== base && !target.startsWith(base + sep)) return undefined;
+  return target;
+}
+
+export interface SendFileOptions {
+  /** Send as an attachment with this filename. */
+  downloadName?: string;
+  cacheControl?: string;
+  contentType?: string;
+}
+
+function contentDisposition(name: string): string {
+  const safe = name.replaceAll('"', "").replaceAll("\\", "");
+  return `attachment; filename="${safe}"`;
+}
+
+/**
+ * Stream a file with single-range support. The caller is responsible for
+ * authorization and for resolving the path safely.
+ */
+export function sendFile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  file: string,
+  options: SendFileOptions = {},
+): void {
+  let stat;
+  try {
+    stat = statSync(file);
+  } catch {
+    res.writeHead(404, { "content-type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: { code: "NOT_FOUND", message: "not found" } }));
+    return;
+  }
+  if (!stat.isFile()) {
+    res.writeHead(404, { "content-type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: { code: "NOT_FOUND", message: "not found" } }));
+    return;
+  }
+
+  const size = stat.size;
+  const type = options.contentType ?? mimeType(file);
+  const headers: Record<string, string | number> = {
+    "content-type": type,
+    "accept-ranges": "bytes",
+    ...(options.cacheControl ? { "cache-control": options.cacheControl } : {}),
+    ...(options.downloadName
+      ? { "content-disposition": contentDisposition(options.downloadName) }
+      : {}),
+  };
+
+  const range = req.headers.range;
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+    if (!match || (match[1] === "" && match[2] === "")) {
+      res.writeHead(416, { "content-range": `bytes */${size}` });
+      res.end();
+      return;
+    }
+
+    let start = match[1] === "" ? undefined : Number(match[1]);
+    let end = match[2] === "" ? undefined : Number(match[2]);
+
+    if (start === undefined) {
+      const suffix = end ?? 0;
+      start = Math.max(0, size - suffix);
+      end = size - 1;
+    } else if (end === undefined || end >= size) {
+      end = size - 1;
+    }
+
+    if (start < 0 || start >= size || start > end) {
+      res.writeHead(416, { "content-range": `bytes */${size}` });
+      res.end();
+      return;
+    }
+
+    res.writeHead(206, {
+      ...headers,
+      "content-length": end - start + 1,
+      "content-range": `bytes ${start}-${end}/${size}`,
+    });
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
+    createReadStream(file, { start, end }).pipe(res);
+    return;
+  }
+
+  res.writeHead(200, { ...headers, "content-length": size });
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  createReadStream(file).pipe(res);
+}

@@ -1,0 +1,133 @@
+# Migrating a vendored `src/sdk`
+
+`serial-hub-mcp` and similar projects previously copied a `src/sdk` directory.
+This package is the extracted, versioned version of that code. The migration is
+mostly deletion and import replacement.
+
+## 1. Add the dependency
+
+```bash
+npm install @yhuan416/mcp-kit
+npm install -D @modelcontextprotocol/client
+```
+
+Requirements:
+
+- Node.js >= 22
+- MCP SDK v2 (`@modelcontextprotocol/server`, `@modelcontextprotocol/node`)
+- zod >= 4.2
+
+Remove the old `@modelcontextprotocol/sdk` v1 dependency.
+
+## 2. Delete vendored helpers
+
+Remove these from the service when they match the kit:
+
+- `src/sdk/server.js`
+- `src/sdk/tool.js`
+- `src/sdk/result.js`
+- `src/sdk/service-info.js`
+- `src/sdk/info-page.js`
+- `src/sdk/http.js`
+- `src/keyed_queue.js`
+- `src/secrets.js`
+- `src/http_allowlist.js`
+- `test-utils/mcp_client.js`
+
+Keep service-specific code: info data builders, stores, routers, tools, web API.
+
+## 3. Replace imports
+
+| Before | After |
+| --- | --- |
+| `./sdk/server.js` | `@yhuan416/mcp-kit` |
+| `./sdk/tool.js` | `@yhuan416/mcp-kit` |
+| `./sdk/result.js` | `@yhuan416/mcp-kit` |
+| `./sdk/service-info.js` | `@yhuan416/mcp-kit/info` |
+| `./sdk/info-page.js` | `@yhuan416/mcp-kit/info` |
+| `./sdk/http.js` | `@yhuan416/mcp-kit/http` |
+| `./keyed_queue.js` | `@yhuan416/mcp-kit` (`keyedSerialQueue`) |
+| `./secrets.js` | `@yhuan416/mcp-kit/env` (`readSecret`) |
+| `./http_allowlist.js` | `@yhuan416/mcp-kit/env` (`buildHttpAllowlist`) |
+| `test-utils/mcp_client.js` | `@yhuan416/mcp-kit/testing` |
+
+## 4. Entry points
+
+stdio:
+
+```ts
+// before: runStdio(server, { name })
+runStdio(() => buildServer({ name, version, tools, queue }), { name });
+```
+
+The factory may be called more than once (connection plus discovery probe), so
+return a fresh server each time.
+
+HTTP:
+
+```ts
+// before: runHttp({ createServer, ... })
+await runHttp({
+  createServer: () => buildServer({ name, version, tools, queue }),
+  auth: { token: process.env.SERVICE_HTTP_TOKEN! },
+  info,
+  files: { resolve: resolveDump },
+  webDir: UI_DIR,
+  apiHandler: createWebApi(...),
+});
+```
+
+`runHttp` returns `{ server, port, close }`.
+
+## 5. Tool handlers
+
+Add the optional context when you need auth, tracing, cancellation, or tenant
+identity:
+
+```ts
+handler: async (args, ctx) => {
+  const key = `${ctx.principal ?? "anon"}:${args.connection_id}`;
+  return doWork(args, key);
+}
+```
+
+Existing `(args) => ...` handlers keep working.
+
+## 6. Queue keys
+
+If the service is multi-user, include the principal:
+
+```ts
+buildServer({
+  ...,
+  queue: keyedSerialQueue(),
+  key: (args, ctx) => `${ctx.principal ?? "anon"}:${args.connection_id}`,
+});
+```
+
+## 7. Info
+
+Keep the service's data builder (`src/info.js`), but use the kit's builders:
+
+```ts
+import { createInfoEndpoint, dirStats, formatBytes, resolvePublicUrl } from "@yhuan416/mcp-kit/info";
+```
+
+Add `contract: "info/1"` by using `buildServiceInfo`/`createInfoEndpoint`.
+
+## 8. Verify
+
+1. `npm run typecheck`
+2. `npm run lint`
+3. `npm test`
+4. Run the conformance checks:
+
+```ts
+import { checkToolDefinitions, checkServiceInfo, assertConformant } from "@yhuan416/mcp-kit/conformance";
+
+assertConformant(checkToolDefinitions(tools), { allowWarnings: true });
+assertConformant(checkServiceInfo(info.build()));
+```
+
+5. Smoke-test both stdio and HTTP, including an unauthenticated `/health` and
+   `/info`, and a 401 on `/mcp`.

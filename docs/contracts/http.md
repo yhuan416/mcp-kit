@@ -1,0 +1,159 @@
+# HTTP and auth contract
+
+`runHttp` exposes one MCP endpoint plus a small set of operational endpoints.
+
+## Endpoints
+
+| Path | Method | Auth | Purpose |
+| --- | --- | --- | --- |
+| `/mcp` | POST/GET/DELETE | Bearer | MCP Streamable HTTP |
+| `/health` | GET/HEAD | none | Liveness; cheap, no dependency checks |
+| `/ready` | GET/HEAD | none | Optional readiness; `503` when not ready |
+| `/info` | GET/HEAD | none | `info/1` JSON or HTML |
+| `/files/<id>` | GET/HEAD | Bearer | Opaque file download, supports Range |
+| `/static/<path>` | GET/HEAD | configurable | Optional static directory |
+| `/api/*` | app-defined | Bearer | Optional app API |
+| `/` | GET/HEAD | none | Optional static web UI |
+
+`/health`, `/ready`, and `/info` must never include secrets.
+
+## Authentication
+
+```ts
+await runHttp({
+  createServer,
+  auth: { token: process.env.MY_SERVICE_HTTP_TOKEN!, clientId: "local" },
+});
+```
+
+- Token is compared in constant time.
+- `auth.token` may be replaced by `auth: (req) => AuthInfo | false` for custom
+  verification.
+- Validated `AuthInfo` is attached to the request and appears in
+  `ctx.auth` / `ctx.principal`.
+- **Loopback binds may run without auth. Non-loopback binds require auth unless
+  `allowAnonymous: true` is set explicitly.**
+
+Prefer `NAME_FILE` for container secrets:
+
+```bash
+MY_SERVICE_HTTP_TOKEN_FILE=/run/secrets/mcp_token
+```
+
+## Host and Origin
+
+For loopback binds with a known port, the kit generates a default allowlist:
+
+```text
+Host:   127.0.0.1:8787, localhost:8787, [::1]:8787
+Origin: http://127.0.0.1:8787, http://localhost:8787, http://[::1]:8787
+```
+
+Override with:
+
+```bash
+MY_SERVICE_HTTP_ALLOWED_HOSTS=example.com,10.0.0.5:8787
+MY_SERVICE_HTTP_ALLOWED_ORIGINS=https://app.example.com
+```
+
+Requests with a disallowed Host/Origin receive `403`. Requests without an
+`Origin` header pass (non-browser MCP clients usually omit it).
+
+## Status codes
+
+| Status | Meaning |
+| --- | --- |
+| `200` | Success |
+| `206` | Partial content (Range) |
+| `400` | Bad request/path |
+| `401` | Missing or invalid token |
+| `403` | Host/Origin rejected |
+| `404` | Unknown path or file |
+| `405` | Method not allowed |
+| `413` | Request body too large |
+| `415` | Unsupported content type |
+| `416` | Invalid Range |
+| `500` | Unexpected server error |
+| `503` | Readiness check failed |
+
+MCP routes use JSON-RPC error bodies. Non-MCP routes use:
+
+```json
+{ "ok": false, "error": { "code": "NOT_FOUND", "message": "not found" } }
+```
+
+## Body limit
+
+Default: 4 MiB. Override with `bodyLimit`. POSTs over the limit receive `413`
+before parsing or creating a server instance.
+
+## File downloads
+
+Never accept a filesystem path from the URL. Use an opaque id and a resolver:
+
+```ts
+files: {
+  resolve: (id) => lookupDump(id) ?? null,
+  downloadName: (id) => `dump-${id}.bin`,
+}
+```
+
+The resolver must return an absolute path inside your controlled storage, or
+`null`. The handler supports `HEAD`, `Range`, `Content-Disposition`, and
+`Accept-Ranges`.
+
+## Static files and UI
+
+```ts
+webDir: new URL("./web/", import.meta.url).pathname,
+vendor: {
+  "/vendor/xterm.js": { file: "vendor/xterm.js", type: "text/javascript" },
+},
+static: {
+  path: "/static",
+  root: "/srv/assets",
+  extensions: [".png", ".css"],
+},
+```
+
+- `/` serves `webDir/index.html`.
+- Vendor assets are an explicit whitelist, not a directory listing.
+- `static` resolves paths inside `root` and rejects traversal.
+- UI assets are unauthenticated by default; put data behind `/api/*`.
+
+## App API
+
+```ts
+apiHandler: async (req, res, url) => {
+  if (url.pathname === "/api/status") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+    return true;
+  }
+  return false;
+};
+```
+
+`/api/*` uses the same auth as `/mcp`. Return `false` for unhandled routes.
+
+## Lifecycle
+
+- `runHttp` installs SIGINT/SIGTERM handlers by default.
+- Pass `handleSignals: false` when embedding or testing.
+- Shutdown closes the HTTP server, the MCP handler, and then calls
+  `onShutdown`.
+- `createHttpServer` returns a non-listening server plus `close()`.
+
+## Creating a server per request
+
+MCP 2026-07-28 is stateless. `createServer` is called for each request/probe:
+
+```ts
+const manager = createManager();
+
+await runHttp({
+  createServer: () => buildServer({ name, version, tools: buildTools(manager) }),
+});
+```
+
+Keep shared state in `manager`, not in module globals.
