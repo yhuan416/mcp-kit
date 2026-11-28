@@ -97,17 +97,17 @@
     }
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.5",
+    "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.4.0",
-    "@types/node": "^22.10.0",
-    "eslint": "^9.39.5",
+    "@types/node": "^26.6.10",
+    "eslint": "^10.15.0",
     "prettier": "^3.9.10",
-    "tsup": "^8.5.0",
-    "typescript": "^5.9.0",
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2",
     "typescript-eslint": "^8.48.0",
-    "vitest": "^4.0.0",
+    "vitest": "^5.1.2",
     "zod": "^4.6.7"
   }
 }
