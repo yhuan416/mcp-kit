@@ -25,6 +25,29 @@ const echo = defineTool({
   handler: async ({ msg }) => ok({ echo: msg }),
 });
 
+const contextTool = defineTool({
+  name: "context",
+  description: "Return the request context",
+  inputSchema: z.object({}),
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  handler: async (_args, ctx) =>
+    ok({
+      transport: ctx.transport,
+      clientId: ctx.auth?.clientId,
+      principal: ctx.principal,
+      requestId: ctx.requestId,
+      protocolVersion: ctx.protocolVersion,
+      method: ctx.http?.method,
+      path: ctx.http?.path,
+      hasSignal: ctx.signal instanceof AbortSignal,
+    }),
+});
+
 const dirs: string[] = [];
 const servers: RunningHttpServer[] = [];
 
@@ -157,6 +180,37 @@ describe("HTTP ops endpoints", () => {
         handleSignals: false,
       }),
     ).rejects.toThrow(/without auth/);
+  });
+
+  it("propagates auth and HTTP context to tools", async () => {
+    const base = await start({
+      createServer: () =>
+        buildServer({
+          name: "kit-http-test",
+          version: "0.1.0",
+          tools: [echo, contextTool],
+        }),
+    });
+    const client = new Client(
+      { name: "context-client", version: "0.1.0" },
+      { capabilities: {}, versionNegotiation: { mode: "auto" } },
+    );
+    const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+      requestInit: { headers: bearer() },
+    });
+    await client.connect(transport);
+    const result = await client.callTool({ name: "context", arguments: {} });
+    const body = JSON.parse(String((result.content[0] as { text: string }).text));
+    expect(body.response).toMatchObject({
+      transport: "http",
+      clientId: "tester",
+      principal: "tester",
+      protocolVersion: "2026-07-28",
+      method: "POST",
+      path: "/mcp",
+      hasSignal: true,
+    });
+    await client.close();
   });
 
   it("enforces the body limit", async () => {
