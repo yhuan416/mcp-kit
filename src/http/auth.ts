@@ -16,8 +16,15 @@ export type Authorize = (req: IncomingMessage) => AuthInfo | false | Promise<Aut
 export function bearerToken(req: IncomingMessage): string | undefined {
   const header = req.headers.authorization;
   if (typeof header !== "string") return undefined;
-  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
-  return match?.[1];
+  const value = header.trim();
+  if (value.length <= 6) return undefined;
+  if (value.slice(0, 6).toLowerCase() !== "bearer") return undefined;
+  const separator = value.charCodeAt(6);
+  if (separator !== 32 && separator !== 9 && separator !== 10 && separator !== 13) {
+    return undefined;
+  }
+  const token = value.slice(7).trim();
+  return token || undefined;
 }
 
 export function authInfoFor(config: BearerAuthConfig): AuthInfo {

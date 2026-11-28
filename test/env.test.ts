@@ -102,4 +102,14 @@ describe("buildHttpAllowlist", () => {
     });
     expect(allow.allowedHosts).toEqual(["a.example", "b.example"]);
   });
+
+  it("trims trailing underscores from the prefix", () => {
+    const allow = buildHttpAllowlist({
+      host: "0.0.0.0",
+      port: 8787,
+      envPrefix: "MY_SERVICE___",
+      env: { MY_SERVICE_HTTP_ALLOWED_HOSTS: "a.example" },
+    });
+    expect(allow.allowedHosts).toEqual(["a.example"]);
+  });
 });
