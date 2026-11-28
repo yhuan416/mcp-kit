@@ -8,7 +8,10 @@ export function serialQueue(): Queue & { size(): number } {
   return {
     run<T>(_key: string | undefined, fn: () => Promise<T> | T): Promise<T> {
       pending += 1;
-      const next = tail.then(fn, fn);
+      const next = tail.then(
+        () => fn(),
+        () => fn(),
+      );
       tail = next.catch(() => undefined);
       return next.finally(() => {
         pending -= 1;
@@ -31,7 +34,10 @@ export function keyedSerialQueue(): Queue & { size(): number } {
     run<T>(key: string | undefined, fn: () => Promise<T> | T): Promise<T> {
       const lane = key === undefined || key === "" ? "__global__" : String(key);
       const previous = tails.get(lane) ?? Promise.resolve();
-      const next = previous.then(fn, fn);
+      const next = previous.then(
+        () => fn(),
+        () => fn(),
+      );
       const tail = next.catch(() => undefined);
       tails.set(lane, tail);
       void tail.finally(() => {

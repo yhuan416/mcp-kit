@@ -72,34 +72,35 @@ export function formatUptime(seconds: number): string {
   return parts.join(" ");
 }
 
-export function dirStats(dir: string, maxEntries = 10_000): DirStats | null {
-  let entries: string[];
+export function dirStats(
+  dir: string,
+  options: number | { maxEntries?: number } = {},
+): DirStats | null {
+  if (!dir) return null;
+  const maxEntries = Math.max(
+    1,
+    typeof options === "number" ? Number(options) || 5000 : Number(options.maxEntries) || 5000,
+  );
+  let names: string[];
   try {
-    entries = readdirSync(dir);
+    names = readdirSync(dir);
   } catch {
     return null;
   }
+  const truncated = names.length > maxEntries;
   let files = 0;
   let sizeBytes = 0;
-  let counted = 0;
-  for (const entry of entries) {
-    if (counted >= maxEntries) break;
+  for (const name of names.slice(0, maxEntries)) {
     try {
-      const stat = statSync(join(dir, entry));
+      const stat = statSync(join(dir, name));
       if (!stat.isFile()) continue;
       files += 1;
       sizeBytes += stat.size;
-      counted += 1;
     } catch {
       // ignore transient entries
     }
   }
-  return {
-    files,
-    sizeBytes,
-    entries: counted,
-    truncated: entries.length > maxEntries,
-  };
+  return { path: dir, entries: names.length, files, sizeBytes, truncated };
 }
 
 function headerValue(req: HeaderSource | undefined, name: string): string | undefined {
@@ -110,19 +111,48 @@ function headerValue(req: HeaderSource | undefined, name: string): string | unde
   return Array.isArray(value) ? value[0] : value;
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
+function normalizeBaseUrl(value: string | undefined): string | undefined {
+  const text = trimTrailingSlashes(String(value ?? "").trim());
+  if (!text) return undefined;
+  try {
+    const url = new URL(text);
+    if (url.protocol === "http:" || url.protocol === "https:") return text;
+  } catch {
+    // invalid URL
+  }
+  return undefined;
+}
+
+const HOST_HEADER =
+  /^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::\d{1,5})?$/;
+
+function validHost(value: string | undefined): string | undefined {
+  const host = String(value ?? "").trim();
+  return host && HOST_HEADER.test(host) ? host : undefined;
+}
+
 /** Resolve the address shown on /info. Explicit > env > Host header > fallback. */
 export function resolvePublicUrl(options: ResolvePublicUrlOptions = {}): string | undefined {
-  if (options.publicUrl) return options.publicUrl;
-  if (options.envUrl) return options.envUrl;
+  const explicit = normalizeBaseUrl(options.publicUrl);
+  if (explicit) return explicit;
 
-  const host = headerValue(options.req, "host");
+  const envUrl = normalizeBaseUrl(options.envUrl);
+  if (envUrl) return envUrl;
+
+  const host = validHost(headerValue(options.req, "host"));
   if (host) {
     const forwarded = headerValue(options.req, "x-forwarded-proto");
-    const proto = forwarded?.split(",")[0]?.trim() || "http";
+    const proto = forwarded?.split(",")[0]?.trim().toLowerCase() === "https" ? "https" : "http";
     return `${proto}://${host}`;
   }
 
-  return options.fallback;
+  return normalizeBaseUrl(options.fallback);
 }
 
 export function negotiateInfoFormat(req: HeaderSource, url: URL): "json" | "html" {

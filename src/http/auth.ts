@@ -7,7 +7,12 @@ export interface BearerAuthConfig {
   token?: string;
   clientId?: string;
   scopes?: string[];
-  /** Allow requests without a valid token. Defaults to false when a token is set. */
+  /**
+   * Allow requests that have no Authorization header.
+   * Defaults to false: a missing token is a configuration error unless this is
+   * explicitly true. Requests with an invalid/empty Authorization header are
+   * still rejected.
+   */
   allowAnonymous?: boolean;
 }
 
@@ -27,25 +32,51 @@ export function bearerToken(req: IncomingMessage): string | undefined {
   return token || undefined;
 }
 
+/** AuthInfo for a verified token. */
 export function authInfoFor(config: BearerAuthConfig): AuthInfo {
   return {
     token: "",
-    clientId: config.clientId ?? "anonymous",
+    clientId: config.clientId ?? "client",
     scopes: config.scopes ?? [],
   };
 }
 
-/** Build a constant-time Bearer token authorizer. */
+/** AuthInfo for an explicitly anonymous request. Never inherits scopes or clientId. */
+export function anonymousAuthInfo(): AuthInfo {
+  return { token: "", clientId: "anonymous", scopes: [] };
+}
+
+export function isAuthInfo(value: unknown): value is AuthInfo {
+  if (value === null || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.token === "string" &&
+    typeof record.clientId === "string" &&
+    Array.isArray(record.scopes)
+  );
+}
+
+/**
+ * Build a constant-time Bearer token authorizer.
+ *
+ * Missing token configuration is an error unless `allowAnonymous: true`.
+ * A request with a malformed or invalid Authorization header is rejected even
+ * when anonymous access is enabled.
+ */
 export function createTokenAuthorizer(config: BearerAuthConfig): Authorize {
-  const token = config.token;
+  const token = config.token?.trim();
   if (!token) {
-    if (config.allowAnonymous === false) {
-      throw new Error("createTokenAuthorizer: token is required unless allowAnonymous is true");
+    if (config.allowAnonymous !== true) {
+      throw new Error("createTokenAuthorizer: token is required unless allowAnonymous: true");
     }
-    return () => authInfoFor(config);
+    return (req) => (req.headers.authorization === undefined ? anonymousAuthInfo() : false);
   }
 
   return (req) => {
+    const header = req.headers.authorization;
+    if (header === undefined) {
+      return config.allowAnonymous ? anonymousAuthInfo() : false;
+    }
     const presented = bearerToken(req);
     if (presented !== undefined && safeEqual(presented, token)) {
       return {
@@ -53,7 +84,7 @@ export function createTokenAuthorizer(config: BearerAuthConfig): Authorize {
         token: presented,
       };
     }
-    if (config.allowAnonymous) return authInfoFor(config);
+    // An invalid token is not silently downgraded to anonymous.
     return false;
   };
 }

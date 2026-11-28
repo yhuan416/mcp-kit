@@ -38,18 +38,18 @@ Keep service-specific code: info data builders, stores, routers, tools, web API.
 
 ## 3. Replace imports
 
-| Before | After |
-| --- | --- |
-| `./sdk/server.js` | `@yhuan416/mcp-kit` |
-| `./sdk/tool.js` | `@yhuan416/mcp-kit` |
-| `./sdk/result.js` | `@yhuan416/mcp-kit` |
-| `./sdk/service-info.js` | `@yhuan416/mcp-kit/info` |
-| `./sdk/info-page.js` | `@yhuan416/mcp-kit/info` |
-| `./sdk/http.js` | `@yhuan416/mcp-kit/http` |
-| `./keyed_queue.js` | `@yhuan416/mcp-kit` (`keyedSerialQueue`) |
-| `./secrets.js` | `@yhuan416/mcp-kit/env` (`readSecret`) |
-| `./http_allowlist.js` | `@yhuan416/mcp-kit/env` (`buildHttpAllowlist`) |
-| `test-utils/mcp_client.js` | `@yhuan416/mcp-kit/testing` |
+| Before                     | After                                          |
+| -------------------------- | ---------------------------------------------- |
+| `./sdk/server.js`          | `@yhuan416/mcp-kit`                            |
+| `./sdk/tool.js`            | `@yhuan416/mcp-kit`                            |
+| `./sdk/result.js`          | `@yhuan416/mcp-kit`                            |
+| `./sdk/service-info.js`    | `@yhuan416/mcp-kit/info`                       |
+| `./sdk/info-page.js`       | `@yhuan416/mcp-kit/info`                       |
+| `./sdk/http.js`            | `@yhuan416/mcp-kit/http`                       |
+| `./keyed_queue.js`         | `@yhuan416/mcp-kit` (`keyedSerialQueue`)       |
+| `./secrets.js`             | `@yhuan416/mcp-kit/env` (`readSecret`)         |
+| `./http_allowlist.js`      | `@yhuan416/mcp-kit/env` (`buildHttpAllowlist`) |
+| `test-utils/mcp_client.js` | `@yhuan416/mcp-kit/testing`                    |
 
 ## 4. Entry points
 
@@ -67,9 +67,14 @@ HTTP:
 
 ```ts
 // before: runHttp({ createServer, ... })
+import { readSecret } from "@yhuan416/mcp-kit/env";
+
+const token = readSecret("SERVICE_HTTP_TOKEN");
+if (!token) throw new Error("SERVICE_HTTP_TOKEN is required");
+
 await runHttp({
   createServer: () => buildServer({ name, version, tools, queue }),
-  auth: { token: process.env.SERVICE_HTTP_TOKEN! },
+  auth: { token },
   info,
   files: { resolve: resolveDump },
   webDir: UI_DIR,
@@ -78,6 +83,20 @@ await runHttp({
 ```
 
 `runHttp` returns `{ server, port, close }`.
+
+### API signature changes
+
+| Old                                      | New                                                                                 |
+| ---------------------------------------- | ----------------------------------------------------------------------------------- |
+| `invokeTool(tool, args, queue)`          | `invokeTool(tool, args, ctx, { queue, key })`                                       |
+| `authorize: (req) => boolean`            | `auth: (req) => AuthInfo \| false` (a boolean is rejected)                          |
+| `createHttpServer(opts)` → `http.Server` | `createHttpServer(opts)` → `{ server, close }`                                      |
+| `MCPClient.callToolJson(name, args)`     | `MCPClient.callTool(name, args)`                                                    |
+| `smoke()` helper                         | construct `MCPClient` and call `start()`                                            |
+| `dirStats(dir, { maxEntries })`          | supported; returns `path`, `entries` (all names), `files`, `sizeBytes`, `truncated` |
+| `createInfoEndpoint({ sections })`       | pass `deployment` / `storage` / `limits` directly                                   |
+
+`createHttpServer` callers that called `.listen()` must use `.server.listen()`.
 
 ## 5. Tool handlers
 
@@ -88,7 +107,7 @@ identity:
 handler: async (args, ctx) => {
   const key = `${ctx.principal ?? "anon"}:${args.connection_id}`;
   return doWork(args, key);
-}
+};
 ```
 
 Existing `(args) => ...` handlers keep working.
@@ -110,7 +129,12 @@ buildServer({
 Keep the service's data builder (`src/info.js`), but use the kit's builders:
 
 ```ts
-import { createInfoEndpoint, dirStats, formatBytes, resolvePublicUrl } from "@yhuan416/mcp-kit/info";
+import {
+  createInfoEndpoint,
+  dirStats,
+  formatBytes,
+  resolvePublicUrl,
+} from "@yhuan416/mcp-kit/info";
 ```
 
 Add `contract: "info/1"` by using `buildServiceInfo`/`createInfoEndpoint`.
@@ -123,7 +147,11 @@ Add `contract: "info/1"` by using `buildServiceInfo`/`createInfoEndpoint`.
 4. Run the conformance checks:
 
 ```ts
-import { checkToolDefinitions, checkServiceInfo, assertConformant } from "@yhuan416/mcp-kit/conformance";
+import {
+  checkToolDefinitions,
+  checkServiceInfo,
+  assertConformant,
+} from "@yhuan416/mcp-kit/conformance";
 
 assertConformant(checkToolDefinitions(tools), { allowWarnings: true });
 assertConformant(checkServiceInfo(info.build()));

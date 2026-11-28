@@ -99,6 +99,7 @@ export type ToolPayload =
  */
 export type ToolReturn = ToolPayload | CallToolResult | InputRequiredResult;
 
+/** @deprecated Reserved; per-tool cache hints are not implemented by the kit. */
 export interface ToolCacheHint {
   ttlMs?: number;
   scope?: "public" | "private";
@@ -113,6 +114,7 @@ export interface ToolDefinition<TArgs = Record<string, unknown>> {
   annotations?: ToolAnnotations;
   /** Defined but not registered with MCP; callable through `invokeTool`. */
   hidden?: boolean;
+  /** @deprecated Reserved; per-tool cache hints are not implemented. */
   cache?: ToolCacheHint;
   handler: (args: TArgs, ctx: ToolContext) => ToolReturn | Promise<ToolReturn>;
 }

@@ -17,9 +17,8 @@ All workflows use least-privilege `permissions` and CI cancels superseded runs.
 ## Trusted publishing
 
 The release workflow is set up for npm trusted publishing (OIDC). It uses
-`id-token: write` and npm >= 11.5.1; Node 24 on the runner provides it.
-`NPM_TOKEN` is only a fallback for the very first publish before the trusted
-publisher exists.
+`id-token: write` and npm >= 11.5.1; Node 24 on the runner provides it. The
+workflow does not read a long-lived npm token.
 
 Configure the trusted publisher once, with 2FA:
 
@@ -37,10 +36,9 @@ This binds the package to:
 - workflow `.github/workflows/release.yml`
 - environment `npm`
 
-If npm refuses because the package does not exist yet, publish `0.1.0` once with
-a granular/automation token, then run the command above for all later releases.
-
-Do not keep an `NPM_TOKEN` secret after OIDC publishing works.
+If npm refuses because the package does not exist yet, publish the first version
+manually with a granular/automation token, then run the command above. After
+that, all releases use OIDC and no `NPM_TOKEN` secret is needed.
 
 ## Release
 
@@ -49,8 +47,8 @@ Do not keep an `NPM_TOKEN` secret after OIDC publishing works.
 3. Tag and push:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
 The `Release` workflow checks that the tag equals `package.json.version`, runs
@@ -97,7 +95,7 @@ Configure a tag ruleset for `v*`:
 
 - [ ] CI green on `master` (Node 22 and 24).
 - [ ] CodeQL green.
-- [ ] Trusted publisher configured (`npm trust github ...`), or `NPM_TOKEN` fallback set for the first publish.
+- [ ] Trusted publisher configured (`npm trust github ...`); no `NPM_TOKEN` secret.
 - [ ] `npm` environment created (optional gate).
 - [ ] `master` ruleset requires the checks above.
 - [ ] `v*` tag ruleset restricts creation.

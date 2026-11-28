@@ -64,6 +64,16 @@ describe("conformance checks", () => {
     expect(issues.map((issue) => issue.code)).toContain("INFO_SECRET_KEY");
   });
 
+  it("finds secret keys in arrays and extra fields", () => {
+    const info = buildServiceInfo({
+      service: "demo",
+      version: "1",
+      extra: { items: [{ access_token: "secret" }, { safe: true }] },
+    });
+    const issues = checkServiceInfo(info);
+    expect(issues.map((issue) => issue.code)).toContain("INFO_SECRET_KEY");
+  });
+
   it("throws on error-level issues", () => {
     expect(() => assertConformant([{ level: "error", code: "X", message: "bad" }])).toThrow();
   });

@@ -58,7 +58,7 @@ handler using `ctx.auth` / `ctx.principal`.
 
 ## Async features
 
-Tasks, Events, and webhooks are intentionally out of scope for `0.1.x`.
+Tasks, Events, and webhooks are intentionally out of scope for `0.2.x`.
 If you add them in the service:
 
 - task ids must be unguessable and scoped to the principal;

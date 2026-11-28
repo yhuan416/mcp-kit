@@ -54,6 +54,7 @@ describe("env helpers", () => {
     expect(envBool("FLAG", { env })).toBe(true);
     expect(envList("LIST", { env })).toEqual(["a", "b"]);
     expect(envInt("MISSING", { env, fallback: 1 })).toBe(1);
+    expect(envInt("BLANK", { env: { BLANK: "   " }, fallback: 2 })).toBe(2);
   });
 
   it("rejects invalid values", () => {

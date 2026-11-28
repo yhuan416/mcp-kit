@@ -105,6 +105,26 @@ describe("core tool contract", () => {
     );
   });
 
+  it("adds structuredContent when outputSchema is present", async () => {
+    const structured = defineTool({
+      name: "structured_tool",
+      description: "Structured output",
+      inputSchema: z.object({}),
+      outputSchema: z.object({ value: z.number() }),
+      handler: async () => ok({ value: 1 }),
+    });
+    const server = buildServer({ name: "structured", version: "0", tools: [structured] });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client({ name: "structured-client", version: "0" }, { capabilities: {} });
+    await client.connect(clientTransport);
+    const result = await client.callTool({ name: "structured_tool", arguments: {} });
+    expect(result.structuredContent).toEqual({ value: 1 });
+    expect(result.isError).toBe(false);
+    await client.close();
+    await server.close();
+  });
+
   it("uses INVALID_ARGUMENT for direct invokeTool validation", async () => {
     await expect(invokeTool(hidden, {}, ctx)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
   });

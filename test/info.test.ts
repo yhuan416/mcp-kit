@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -124,10 +124,34 @@ describe("info rendering", () => {
     expect(resolvePublicUrl({ fallback: "http://127.0.0.1:8787" })).toBe("http://127.0.0.1:8787");
   });
 
-  it("summarizes directory size", () => {
+  it("rejects unsafe public URL inputs", () => {
+    expect(
+      resolvePublicUrl({ req: { headers: { host: "javascript://evil.example" } } }),
+    ).toBeUndefined();
+    expect(resolvePublicUrl({ req: { headers: { host: "evil.example/path" } } })).toBeUndefined();
+    expect(
+      resolvePublicUrl({
+        req: { headers: { host: "example.com", "x-forwarded-proto": "javascript" } },
+      }),
+    ).toBe("http://example.com");
+    expect(resolvePublicUrl({ publicUrl: "https://explicit/" })).toBe("https://explicit");
+    expect(resolvePublicUrl({ fallback: "http://127.0.0.1:8787///" })).toBe(
+      "http://127.0.0.1:8787",
+    );
+  });
+
+  it("summarizes directory size and counts all entries", () => {
     const dir = tempDir();
     writeFileSync(join(dir, "a.txt"), "12345");
-    expect(dirStats(dir)).toMatchObject({ files: 1, sizeBytes: 5 });
+    mkdirSync(join(dir, "sub"));
+    expect(dirStats(dir)).toMatchObject({
+      path: dir,
+      entries: 2,
+      files: 1,
+      sizeBytes: 5,
+      truncated: false,
+    });
+    expect(dirStats(dir, { maxEntries: 1 })).toMatchObject({ truncated: true });
     expect(dirStats(join(dir, "missing"))).toBeNull();
   });
 });

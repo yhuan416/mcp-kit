@@ -132,9 +132,15 @@ export function isRawMcpResult(value: ToolReturn): value is CallToolResult | Inp
  * `isError` instead of turning into JSON-RPC errors. Raw MCP results (including
  * MRTR `input_required`) are passed through untouched.
  */
+export interface PackResultOptions {
+  /** Optional structured payload for tools that declare an outputSchema. */
+  structuredContent?: Record<string, unknown>;
+}
+
 export function packResult(
   payload: ToolReturn,
   durationMs?: number,
+  options: PackResultOptions = {},
 ): CallToolResult | InputRequiredResult {
   if (isRawMcpResult(payload)) return payload;
 
@@ -143,8 +149,30 @@ export function packResult(
     ...(durationMs === undefined ? {} : { durationMs }),
   };
 
+  let text: string;
+  try {
+    text = JSON.stringify(envelope, null, 2);
+  } catch {
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ok: false,
+            error: {
+              code: "SERIALIZATION_ERROR",
+              message: "result is not JSON-serializable",
+            },
+          }),
+        },
+      ],
+      isError: true,
+    };
+  }
+
   return {
-    content: [{ type: "text", text: JSON.stringify(envelope, null, 2) }],
+    content: [{ type: "text", text }],
     isError: payload.ok === false,
+    ...(options.structuredContent ? { structuredContent: options.structuredContent } : {}),
   };
 }

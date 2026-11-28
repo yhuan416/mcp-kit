@@ -103,10 +103,7 @@ jobs:
         if: |
           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run))
           && steps.published.outputs.published == 'false'
-        # Trusted publishing uses the OIDC token from id-token: write. NPM_TOKEN
-        # is only a fallback for a package without a trusted publisher yet.
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # Trusted publishing uses the OIDC token from id-token: write.
         run: |
           NAME="$(node -p "require('./package.json').name")"
           VERSION="$(node -p "require('./package.json').version")"

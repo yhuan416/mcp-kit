@@ -55,9 +55,10 @@ export interface BuildServiceInfoOptions {
 }
 
 export interface DirStats {
+  path: string;
+  entries: number;
   files: number;
   sizeBytes: number;
-  entries: number;
   truncated: boolean;
 }
 

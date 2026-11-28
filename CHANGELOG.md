@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.2.0
+
+Second review pass: security hardening plus a few behavior/type corrections.
+
+Security:
+
+- Missing/blank token is now a configuration error unless `allowAnonymous: true`.
+- Anonymous requests no longer inherit the configured `clientId`/`scopes`.
+- Invalid `Authorization` headers are rejected even when anonymous access is on.
+- Custom `auth` callbacks are validated at runtime (must return `AuthInfo` or `false`).
+- `allowedHosts` / `allowedOrigins` now enforce both sides when either is set.
+- `resolvePublicUrl` only accepts `http`/`https`, validates Host, and strips
+  trailing slashes.
+- Static files reject symlinks escaping the root; stream errors destroy the
+  response; `X-Content-Type-Options: nosniff` is set.
+- `packResult` / `writeJson` return a serialization error frame instead of
+  throwing; `onError` hooks cannot crash the request path.
+
+Behavior / API:
+
+- `dirStats` accepts `(dir, number | { maxEntries })`, returns `path`, counts all
+  directory entries, and defaults to 5000 (matching the internal implementation).
+- `RunStdioOptions` no longer exposes unused `queue`/`key`/`principal`.
+- `runStdio` handles uncaught exceptions/unhandled rejections by default
+  (`handleProcessErrors: false` opts out).
+- Plain-object `/info` responses now honor HTML negotiation.
+- `outputSchema` tools also return `structuredContent` when the response is an
+  object.
+- Per-tool `cache` is deprecated/no-op; use `buildServer({ cacheHints })`.
+- `port: 0` HTTP servers now build the loopback allowlist after binding.
+- HEAD health/ready and 405 responses include complete headers.
+- `envInt` treats whitespace as absent; queues no longer pass prior values to
+  tasks.
+
+Packaging / release:
+
+- `prepack` builds `dist`; `SECURITY.md` ships in the package.
+- Release workflow uses OIDC only (no `NPM_TOKEN` fallback).
+- Migration notes cover `invokeTool`, `auth`, `createHttpServer`, `MCPClient`,
+  `dirStats`, and info section changes.
+
 ## 0.1.1
 
 Hardening pass against the internal `mcp-kit` and `serial-hub-mcp` implementations.

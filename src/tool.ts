@@ -10,7 +10,7 @@ import {
 } from "@modelcontextprotocol/server";
 
 import { defaultLogger } from "./logger.js";
-import { normalizeError, packResult, ToolCallError } from "./result.js";
+import { isRawMcpResult, normalizeError, packResult, ToolCallError } from "./result.js";
 import type {
   AuthInfo,
   Logger,
@@ -200,7 +200,20 @@ export function registerTools(
             queue: options.queue,
             key: options.key,
           });
-          return packResult(payload, Date.now() - started);
+          const structuredContent =
+            tool.outputSchema &&
+            !isRawMcpResult(payload) &&
+            payload.ok === true &&
+            payload.response !== null &&
+            typeof payload.response === "object" &&
+            !Array.isArray(payload.response)
+              ? (payload.response as Record<string, unknown>)
+              : undefined;
+          return packResult(
+            payload,
+            Date.now() - started,
+            structuredContent ? { structuredContent } : {},
+          );
         } catch (error) {
           return packResult(normalizeError(error), Date.now() - started);
         }

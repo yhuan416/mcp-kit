@@ -3,6 +3,7 @@ import { z } from "zod";
 import { buildServer, defineTool, ok } from "../src/index.js";
 import { runHttp } from "../src/http/index.js";
 import { createInfoEndpoint } from "../src/info/index.js";
+import { readSecret } from "../src/env.js";
 
 const echo = defineTool({
   name: "echo",
@@ -17,9 +18,12 @@ const echo = defineTool({
   handler: async ({ message }) => ok({ message }),
 });
 
+const token = readSecret("MCP_HTTP_TOKEN");
+if (!token) throw new Error("MCP_HTTP_TOKEN (or MCP_HTTP_TOKEN_FILE) is required");
+
 const info = createInfoEndpoint({
   service: "http-token-example",
-  version: "0.1.0",
+  version: "0.2.0",
   summary: "Minimal authenticated MCP HTTP server",
   endpoints: {
     mcp: { path: "/mcp", auth: "Bearer", desc: "MCP endpoint" },
@@ -37,13 +41,10 @@ const info = createInfoEndpoint({
 });
 
 await runHttp({
-  createServer: () => buildServer({ name: "http-token-example", version: "0.1.0", tools: [echo] }),
+  createServer: () => buildServer({ name: "http-token-example", version: "0.2.0", tools: [echo] }),
   name: "http-token-example",
   host: process.env.HOST ?? "127.0.0.1",
   port: Number(process.env.PORT ?? 8787),
-  auth: {
-    token: process.env.MCP_HTTP_TOKEN ?? "change-me",
-    clientId: "local",
-  },
+  auth: { token, clientId: "local" },
   info,
 });
