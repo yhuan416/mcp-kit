@@ -6,10 +6,28 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
-      production:
+      production-minor-patch:
         dependency-type: production
-      development:
+        update-types: ["minor", "patch"]
+      development-minor-patch:
         dependency-type: development
+        update-types: ["minor", "patch"]
+    ignore:
+      # Keep the toolchain majors manual: they need coordinated upgrades.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@eslint/js"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript-eslint"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "vitest"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "tsup"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: "/"
