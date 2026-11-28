@@ -40,7 +40,7 @@ export interface SendFileOptions {
 }
 
 function contentDisposition(name: string): string {
-  const safe = name.replaceAll('"', "").replaceAll("\\", "");
+  const safe = name.replace(/[\r\n"]/g, "").replaceAll("\\", "");
   return `attachment; filename="${safe}"`;
 }
 

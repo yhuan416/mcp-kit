@@ -13,6 +13,16 @@
     "url": "https://github.com/yhuan416/mcp-kit/issues"
   },
   "homepage": "https://github.com/yhuan416/mcp-kit#readme",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "typescript",
+    "server",
+    "ops",
+    "health",
+    "info",
+    "bearer-auth"
+  ],
   "engines": {
     "node": ">=22"
   },
@@ -70,7 +80,7 @@
     "test:watch": "vitest",
     "lint": "eslint . && prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"examples/**/*.ts\"",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"examples/**/*.ts\"",
-    "prepublishOnly": "npm run build && npm test"
+    "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build"
   },
   "peerDependencies": {
     "@modelcontextprotocol/client": "^2.4.0",
