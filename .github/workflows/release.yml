@@ -24,6 +24,9 @@ jobs:
     name: Publish npm package
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@yhuan416/mcp-kit
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -49,6 +52,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Verify package contents
+        run: npm pack --dry-run
 
       - name: Verify tag matches package version
         if: startsWith(github.ref, 'refs/tags/')
