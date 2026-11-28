@@ -13,6 +13,9 @@ on:
 
 permissions:
   contents: write
+  # npm trusted publishing / provenance: exchange the GitHub OIDC token for a
+  # short-lived npm credential. No long-lived npm token is required once the
+  # trusted publisher is configured for this repository + workflow + environment.
   id-token: write
 
 concurrency:
@@ -30,16 +33,33 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          # Node 24 ships npm 11.x. Trusted publishing needs npm >= 11.5.1.
+          node-version: 24
           cache: npm
           registry-url: https://registry.npmjs.org
 
+      - name: Verify npm supports trusted publishing
+        run: |
+          node --version
+          npm --version
+          node -e '
+            const version = require("node:child_process").execSync("npm --version").toString().trim();
+            const [major, minor, patch] = version.split(".").map(Number);
+            const ok = major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1)));
+            if (!ok) {
+              console.error(`npm ${version} cannot do trusted publishing; need >= 11.5.1`);
+              process.exit(1);
+            }
+          '
+
       - name: Install
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
       - name: Typecheck
         run: npm run typecheck
@@ -66,17 +86,32 @@ jobs:
             exit 1
           fi
 
-      - name: Publish (dry run)
-        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public --dry-run
+      - name: Skip an already-published version
+        id: published
+        run: |
+          NAME="$(node -p "require('./package.json').name")"
+          VERSION="$(node -p "require('./package.json').version")"
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "$NAME@$VERSION is already on the registry; skipping publish."
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "$NAME@$VERSION is not on the registry yet."
+          fi
 
-      - name: Publish
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+      - name: Publish (trusted publishing)
+        if: |
+          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run))
+          && steps.published.outputs.published == 'false'
+        # Trusted publishing uses the OIDC token from id-token: write. NPM_TOKEN
+        # is only a fallback for a package without a trusted publisher yet.
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --provenance --access public
+
+      - name: Publish dry run
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        run: npm publish --dry-run --access public
 
       - name: Create GitHub Release
         if: github.event_name == 'push'

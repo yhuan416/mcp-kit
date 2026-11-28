@@ -5,25 +5,48 @@ in the repository.
 
 ## Workflows
 
-| Workflow | Trigger | Purpose |
-| --- | --- | --- |
-| `CI` | push to `master`, pull request | Node 22/24: typecheck, lint, test, build, pack, production audit |
-| `CodeQL` | push to `master`, PR, weekly | JavaScript/TypeScript security analysis |
-| `Release` | tag `vX.Y.Z`, manual | Verify, build, and publish to npm |
-| Dependabot | weekly | npm and GitHub Actions updates |
+| Workflow   | Trigger                        | Purpose                                                          |
+| ---------- | ------------------------------ | ---------------------------------------------------------------- |
+| `CI`       | push to `master`, pull request | Node 22/24: typecheck, lint, test, build, pack, production audit |
+| `CodeQL`   | push to `master`, PR, weekly   | JavaScript/TypeScript security analysis                          |
+| `Release`  | tag `vX.Y.Z`, manual           | Verify, build, and publish to npm                                |
+| Dependabot | weekly                         | npm and GitHub Actions updates                                   |
 
 All workflows use least-privilege `permissions` and CI cancels superseded runs.
 
-## First publish
+## Trusted publishing
 
-The package is scoped and `publishConfig.access` is `public`.
+The release workflow is set up for npm trusted publishing (OIDC). It uses
+`id-token: write` and npm >= 11.5.1; Node 24 on the runner provides it.
+`NPM_TOKEN` is only a fallback for the very first publish before the trusted
+publisher exists.
 
-1. Create a repository/environment secret `NPM_TOKEN` with an npm automation
-   token that can publish `@yhuan416/*`.
-2. Create an environment named `npm` in **Settings → Environments** and add
-   required reviewers if you want a manual publish gate.
-3. Bump `package.json` and `package-lock.json`, merge to `master`.
-4. Tag and push:
+Configure the trusted publisher once, with 2FA:
+
+```bash
+npm trust github @yhuan416/mcp-kit \
+  --file release.yml \
+  --repo yhuan416/mcp-kit \
+  --env npm \
+  --allow-publish -y
+```
+
+This binds the package to:
+
+- repository `yhuan416/mcp-kit`
+- workflow `.github/workflows/release.yml`
+- environment `npm`
+
+If npm refuses because the package does not exist yet, publish `0.1.0` once with
+a granular/automation token, then run the command above for all later releases.
+
+Do not keep an `NPM_TOKEN` secret after OIDC publishing works.
+
+## Release
+
+1. Bump `package.json`, `package-lock.json`, and `CHANGELOG.md`.
+2. Merge to `master` through a PR.
+3. Tag and push:
 
 ```bash
 git tag v0.1.0
@@ -31,27 +54,20 @@ git push origin v0.1.0
 ```
 
 The `Release` workflow checks that the tag equals `package.json.version`, runs
-all checks, and publishes with `--provenance`.
+typecheck/lint/test/build/pack, skips an already-published version, publishes
+with provenance, and creates a GitHub Release.
 
-You can also run the workflow manually with `dry_run: true` to validate the
-release path without publishing.
+Run a dry-run first:
 
-## Trusted publishing (recommended after the first publish)
-
-After the package exists on npm:
-
-1. npmjs.com → package → Settings → Trusted publishing.
-2. Add GitHub Actions as the publisher, repository `yhuan416/mcp-kit`, workflow
-   `release.yml`, environment `npm` if used.
-3. Remove `NPM_TOKEN` from the workflow/secret once OIDC publishing works.
-
-Until then, keep `NPM_TOKEN` limited to the `npm` environment.
+```bash
+gh workflow run release.yml --field dry_run=true
+```
 
 ## Branch protection / rulesets
 
 Configure a ruleset for `master`:
 
-- Require a pull request before merging (1 approval).
+- Require a pull request before merging (0 approvals is fine for a solo maintainer).
 - Require status checks:
   - `CI / test (22)`
   - `CI / test (24)`
@@ -81,7 +97,7 @@ Configure a tag ruleset for `v*`:
 
 - [ ] CI green on `master` (Node 22 and 24).
 - [ ] CodeQL green.
-- [ ] `NPM_TOKEN` secret set (or trusted publishing configured).
+- [ ] Trusted publisher configured (`npm trust github ...`), or `NPM_TOKEN` fallback set for the first publish.
 - [ ] `npm` environment created (optional gate).
 - [ ] `master` ruleset requires the checks above.
 - [ ] `v*` tag ruleset restricts creation.
