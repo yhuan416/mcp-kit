@@ -111,10 +111,14 @@ function headerValue(req: HeaderSource | undefined, name: string): string | unde
   return Array.isArray(value) ? value[0] : value;
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
 function normalizeBaseUrl(value: string | undefined): string | undefined {
-  const text = String(value ?? "")
-    .trim()
-    .replace(/\/+$/, "");
+  const text = trimTrailingSlashes(String(value ?? "").trim());
   if (!text) return undefined;
   try {
     const url = new URL(text);
