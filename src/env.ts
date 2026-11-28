@@ -123,9 +123,16 @@ export interface HttpAllowlist {
  * Build Host/Origin allowlists. Loopback binds with a known port default to
  * the loopback hostnames; explicit environment variables always win.
  */
+function trimTrailingUnderscores(value: string | undefined): string {
+  if (!value) return "";
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 95) end -= 1;
+  return value.slice(0, end);
+}
+
 export function buildHttpAllowlist(options: HttpAllowlistOptions = {}): HttpAllowlist {
   const env = options.env ?? process.env;
-  const prefix = options.envPrefix?.replace(/_+$/, "") ?? "";
+  const prefix = trimTrailingUnderscores(options.envPrefix);
   const hostKey = `${prefix}${prefix ? "_" : ""}HTTP_ALLOWED_HOSTS`;
   const originKey = `${prefix}${prefix ? "_" : ""}HTTP_ALLOWED_ORIGINS`;
 
