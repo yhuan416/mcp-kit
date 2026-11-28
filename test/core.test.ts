@@ -8,7 +8,7 @@ import { defineTool, invokeTool } from "../src/tool.js";
 import { ok } from "../src/result.js";
 import type { ToolContext } from "../src/types.js";
 
-const echo = defineTool<{ msg: string }>({
+const echo = defineTool({
   name: "echo",
   description: "Echo a message",
   inputSchema: z.object({ msg: z.string() }),
@@ -21,7 +21,7 @@ const echo = defineTool<{ msg: string }>({
   handler: async ({ msg }) => ok({ echo: msg }),
 });
 
-const hidden = defineTool<{ value: string }>({
+const hidden = defineTool({
   name: "hidden_tool",
   description: "Not exposed over MCP",
   hidden: true,

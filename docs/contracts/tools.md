@@ -7,7 +7,7 @@ transport, HTTP APIs, and tests.
 ## Definition
 
 ```ts
-const tool = defineTool<{ query: string }>({
+const tool = defineTool({
   name: "search",
   title: "Search",
   description: "Search indexed documents. Read-only and safe to retry.",

@@ -37,7 +37,7 @@ npm install @yhuan416/mcp-kit
 import { z } from "zod";
 import { buildServer, defineTool, ok, runStdio } from "@yhuan416/mcp-kit";
 
-const echo = defineTool<{ message: string }>({
+const echo = defineTool({
   name: "echo",
   description: "Echo a message",
   inputSchema: z.object({ message: z.string() }),

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { buildServer, defineTool, ok, runStdio } from "../src/index.js";
 
-const echo = defineTool<{ message: string }>({
+const echo = defineTool({
   name: "echo",
   description: "Echo a message back",
   inputSchema: z.object({ message: z.string().describe("Text to echo") }),

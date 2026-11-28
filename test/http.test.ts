@@ -12,7 +12,7 @@ import { ok } from "../src/result.js";
 import { createInfoEndpoint } from "../src/info/index.js";
 import { runHttp, type RunHttpOptions, type RunningHttpServer } from "../src/http/index.js";
 
-const echo = defineTool<{ msg: string }>({
+const echo = defineTool({
   name: "echo",
   description: "Echo a message",
   inputSchema: z.object({ msg: z.string() }),

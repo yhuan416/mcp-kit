@@ -23,16 +23,23 @@ import type {
 
 const TOOL_NAME = /^[A-Za-z0-9._-]+$/;
 
-export interface DefineToolOptions<TArgs = Record<string, unknown>> extends Omit<
-  ToolDefinition<TArgs>,
-  "handler"
+export type InferToolArgs<TSchema extends ToolDefinition["inputSchema"]> = TSchema extends {
+  "~standard": { types?: { output: infer TOutput } };
+}
+  ? TOutput
+  : Record<string, unknown>;
+
+export interface DefineToolOptions<TSchema extends ToolDefinition["inputSchema"]> extends Omit<
+  ToolDefinition<InferToolArgs<TSchema>>,
+  "inputSchema" | "handler"
 > {
-  handler: (args: TArgs, ctx: ToolContext) => ToolReturn | Promise<ToolReturn>;
+  inputSchema: TSchema;
+  handler: (args: InferToolArgs<TSchema>, ctx: ToolContext) => ToolReturn | Promise<ToolReturn>;
 }
 
-export function defineTool<TArgs = Record<string, unknown>>(
-  options: DefineToolOptions<TArgs>,
-): ToolDefinition<TArgs> {
+export function defineTool<TSchema extends ToolDefinition["inputSchema"]>(
+  options: DefineToolOptions<TSchema>,
+): ToolDefinition<InferToolArgs<TSchema>> {
   if (!options.name || typeof options.name !== "string") {
     throw new Error("defineTool: name is required");
   }
@@ -51,7 +58,7 @@ export function defineTool<TArgs = Record<string, unknown>>(
   if (!standard || typeof standard.validate !== "function") {
     throw new Error(`defineTool(${options.name}): inputSchema must be a Standard Schema`);
   }
-  return options as ToolDefinition<TArgs>;
+  return options as ToolDefinition<InferToolArgs<TSchema>>;
 }
 
 export interface RegisterToolsOptions {

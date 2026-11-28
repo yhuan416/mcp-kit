@@ -4,7 +4,7 @@ import { buildServer, defineTool, ok } from "../src/index.js";
 import { runHttp } from "../src/http/index.js";
 import { createInfoEndpoint } from "../src/info/index.js";
 
-const echo = defineTool<{ message: string }>({
+const echo = defineTool({
   name: "echo",
   description: "Echo a message back",
   inputSchema: z.object({ message: z.string() }),
