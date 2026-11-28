@@ -66,6 +66,8 @@ export interface HttpServerOptions {
   };
   logger?: Logger;
   onError?: (error: unknown) => void;
+  /** How long to wait for open connections during close(). Defaults to 5000 ms. */
+  shutdownTimeoutMs?: number;
 }
 
 export interface HttpServerHandle {
@@ -90,12 +92,34 @@ function jsonRpcError(res: ServerResponse, status: number, code: number, message
 }
 
 function writeJson(res: ServerResponse, status: number, value: unknown): void {
-  const body = JSON.stringify(value);
+  let body: string;
+  try {
+    body = JSON.stringify(value ?? null);
+  } catch {
+    body = JSON.stringify({
+      ok: false,
+      error: { code: "SERIALIZATION_ERROR", message: "response is not serializable" },
+    });
+  }
   res.writeHead(status, {
+    "cache-control": "no-store",
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(body),
   });
   res.end(body);
+}
+
+function methodNotAllowed(res: ServerResponse, methods: string[]): void {
+  res.writeHead(405, {
+    allow: methods.join(", "),
+    "content-type": "application/json; charset=utf-8",
+  });
+  res.end(
+    JSON.stringify({
+      ok: false,
+      error: { code: "METHOD_NOT_ALLOWED", message: "method not allowed" },
+    }),
+  );
 }
 
 function header(req: IncomingMessage, name: string): string | undefined {
@@ -121,10 +145,6 @@ function originAllowed(req: IncomingMessage, allowedOrigins: string[] | undefine
 function normalizeAuthorize(auth: BearerAuthConfig | Authorize | undefined): Authorize | undefined {
   if (!auth) return undefined;
   return typeof auth === "function" ? auth : createTokenAuthorizer(auth);
-}
-
-function infoValue(info: HttpServerOptions["info"]): unknown {
-  return typeof info === "function" && !("handle" in info) ? info : info;
 }
 
 /**
@@ -189,17 +209,17 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
         return;
       }
 
-      if (
-        healthPath &&
-        (req.method === "GET" || req.method === "HEAD") &&
-        url.pathname === healthPath
-      ) {
+      if (healthPath && url.pathname === healthPath) {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          methodNotAllowed(res, ["GET", "HEAD"]);
+          return;
+        }
         const value =
           typeof options.health === "function"
             ? await options.health(req)
             : (options.health ?? { ok: true, service: name });
         if (req.method === "HEAD") {
-          res.writeHead(200);
+          res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
           res.end();
           return;
         }
@@ -207,19 +227,18 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
         return;
       }
 
-      if (
-        options.ready &&
-        readyPath &&
-        (req.method === "GET" || req.method === "HEAD") &&
-        url.pathname === readyPath
-      ) {
+      if (options.ready && readyPath && url.pathname === readyPath) {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          methodNotAllowed(res, ["GET", "HEAD"]);
+          return;
+        }
         const value =
           typeof options.ready === "function" ? await options.ready(req) : options.ready;
         const ok =
           value !== false &&
           (typeof value !== "object" || value === null || (value as { ok?: boolean }).ok !== false);
         if (req.method === "HEAD") {
-          res.writeHead(ok ? 200 : 503);
+          res.writeHead(ok ? 200 : 503, { "content-type": "application/json; charset=utf-8" });
           res.end();
           return;
         }
@@ -227,26 +246,35 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
         return;
       }
 
-      if (
-        infoPath &&
-        options.info &&
-        (req.method === "GET" || req.method === "HEAD") &&
-        url.pathname === infoPath
-      ) {
-        const info = options.info;
-        if (typeof info === "object" && info !== null && "handle" in info) {
-          (info as InfoEndpoint).handle(req, res);
+      if (infoPath && options.info && url.pathname === infoPath) {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          methodNotAllowed(res, ["GET", "HEAD"]);
           return;
         }
-        const value =
-          typeof info === "function" && !("handle" in info) ? await info(req) : infoValue(info);
+        const info = options.info;
+        if (typeof info === "object" && info !== null && "handle" in info) {
+          await (info as InfoEndpoint).handle(req, res);
+          return;
+        }
+        const value = typeof info === "function" ? await info(req) : info;
         if (typeof value === "string") {
-          res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+          res.writeHead(200, {
+            vary: "Accept",
+            "cache-control": "no-store",
+            "content-type": "text/plain; charset=utf-8",
+            "content-length": Buffer.byteLength(value),
+          });
           res.end(req.method === "HEAD" ? undefined : value);
           return;
         }
         if (req.method === "HEAD") {
-          res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+          const body = JSON.stringify(value ?? null);
+          res.writeHead(200, {
+            vary: "Accept",
+            "cache-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": Buffer.byteLength(body),
+          });
           res.end();
           return;
         }
@@ -258,9 +286,12 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
       const filesPath = options.files?.path ?? "/files";
       if (
         options.files &&
-        (req.method === "GET" || req.method === "HEAD") &&
         (url.pathname === filesPath || url.pathname.startsWith(`${filesPath}/`))
       ) {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          methodNotAllowed(res, ["GET", "HEAD"]);
+          return;
+        }
         if (options.files.auth !== false) {
           const auth = await authenticate(req);
           if (auth === false) {
@@ -280,6 +311,10 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
           jsonError(res, 400, "BAD_REQUEST", "bad file id");
           return;
         }
+        if (id.includes("/") || id.includes("\\") || id === "." || id === "..") {
+          jsonError(res, 404, "NOT_FOUND", "file not found");
+          return;
+        }
         const file = await options.files.resolve(id);
         if (!file) {
           jsonError(res, 404, "NOT_FOUND", "file not found");
@@ -292,12 +327,15 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
       }
 
       // Static directory (optional, resolved inside root).
+      const staticPrefix = options.static?.path ?? "/static";
       if (
         options.static &&
-        (req.method === "GET" || req.method === "HEAD") &&
-        (url.pathname === (options.static.path ?? "/static") ||
-          url.pathname.startsWith(`${options.static.path ?? "/static"}/`))
+        (url.pathname === staticPrefix || url.pathname.startsWith(`${staticPrefix}/`))
       ) {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          methodNotAllowed(res, ["GET", "HEAD"]);
+          return;
+        }
         if (options.static.auth) {
           const auth = await authenticate(req);
           if (auth === false) {
@@ -305,10 +343,20 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
             return;
           }
         }
-        const prefix = options.static.path ?? "/static";
-        const relative = url.pathname.slice(prefix.length).replace(/^\/+/, "");
-        if (!relative) {
+        const raw = url.pathname.slice(staticPrefix.length).replace(/^\/+/, "");
+        if (!raw) {
           jsonError(res, 404, "NOT_FOUND", "not found");
+          return;
+        }
+        let relative: string;
+        try {
+          relative = decodeURIComponent(raw);
+        } catch {
+          jsonError(res, 400, "BAD_REQUEST", "bad path");
+          return;
+        }
+        if (relative.includes("\\")) {
+          jsonError(res, 400, "BAD_PATH", "bad path");
           return;
         }
         const file = resolveInside(options.static.root, relative);
@@ -331,29 +379,30 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
       }
 
       // Optional UI entry and whitelisted vendor assets.
-      if (options.webDir && (req.method === "GET" || req.method === "HEAD")) {
-        if (url.pathname === "/" || url.pathname === "/index.html") {
-          sendFile(req, res, join(options.webDir, "index.html"), {
-            contentType: "text/html; charset=utf-8",
-            cacheControl: "no-cache",
-          });
-          return;
-        }
+      if (options.webDir) {
+        const isIndex = url.pathname === "/" || url.pathname === "/index.html";
         const asset = options.vendor?.[url.pathname];
-        if (asset) {
-          sendFile(req, res, join(options.webDir, asset.file), {
-            contentType: asset.type,
-            cacheControl: "no-cache",
-          });
+        if (isIndex || asset) {
+          if (req.method !== "GET" && req.method !== "HEAD") {
+            methodNotAllowed(res, ["GET", "HEAD"]);
+            return;
+          }
+          if (isIndex) {
+            sendFile(req, res, join(options.webDir, "index.html"), {
+              contentType: "text/html; charset=utf-8",
+              cacheControl: "no-cache",
+            });
+          } else if (asset) {
+            sendFile(req, res, join(options.webDir, asset.file), {
+              contentType: asset.type,
+              cacheControl: "no-cache",
+            });
+          }
           return;
         }
       }
 
-      if (
-        options.apiHandler &&
-        url.pathname.startsWith("/api/") &&
-        (req.method === "GET" || req.method === "POST" || req.method === "DELETE")
-      ) {
+      if (options.apiHandler && url.pathname.startsWith("/api/")) {
         const auth = await authenticate(req);
         if (auth === false) {
           jsonError(res, 401, "UNAUTHORIZED", "Unauthorized");
@@ -382,6 +431,7 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
       logger.error("HTTP request failed", {
         error: error instanceof Error ? error.message : String(error),
       });
+      options.onError?.(error);
       if (!res.headersSent) {
         jsonRpcError(res, 500, -32603, "Internal server error");
       } else {
@@ -391,13 +441,35 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
   };
 
   const server = http.createServer((req, res) => void handler(req, res));
+  let closed = false;
 
   return {
     server,
     async close() {
+      if (closed) return;
+      closed = true;
+      if (server.listening) await closeHttpServer(server, options.shutdownTimeoutMs);
       await mcpHandler.close();
     },
   };
+}
+
+async function closeHttpServer(server: http.Server, timeoutMs = 5000): Promise<void> {
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      server.closeAllConnections?.();
+      finish();
+    }, timeoutMs);
+    timer.unref?.();
+    server.close(finish);
+    server.closeIdleConnections?.();
+  });
 }
 
 export interface RunHttpOptions extends HttpServerOptions {
@@ -410,7 +482,6 @@ export interface RunHttpOptions extends HttpServerOptions {
   allowAnonymous?: boolean;
   /** Environment prefix for allowlist defaults, e.g. `SERIAL_HUB_MCP`. */
   envPrefix?: string;
-  logger?: Logger;
 }
 
 export interface RunningHttpServer {
@@ -442,16 +513,30 @@ export async function runHttp(options: RunHttpOptions): Promise<RunningHttpServe
         }
       : buildHttpAllowlist({ host, port, envPrefix: options.envPrefix });
 
+  const auth =
+    options.auth && typeof options.auth === "object"
+      ? {
+          ...options.auth,
+          allowAnonymous: options.auth.allowAnonymous ?? options.allowAnonymous,
+        }
+      : options.auth;
+
   const handle = createHttpServer({
     ...options,
+    auth,
     ...allowlist,
     logger,
   });
 
-  await new Promise<void>((resolve, reject) => {
-    handle.server.once("error", reject);
-    handle.server.listen(port, host, resolve);
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      handle.server.once("error", reject);
+      handle.server.listen(port, host, resolve);
+    });
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
 
   const address = handle.server.address();
   const boundPort = typeof address === "object" && address ? address.port : port;
@@ -468,9 +553,6 @@ export async function runHttp(options: RunHttpOptions): Promise<RunningHttpServe
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
-    await new Promise<void>((resolve) => {
-      handle.server.close(() => resolve());
-    });
     await handle.close();
     await options.onShutdown?.();
   };

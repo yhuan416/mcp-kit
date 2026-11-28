@@ -130,6 +130,12 @@ function trimTrailingUnderscores(value: string | undefined): string {
   return value.slice(0, end);
 }
 
+/** Bracket bare IPv6 hosts for use in Host headers and URLs. */
+function formatUrlHost(host: string): string {
+  if (host.includes(":") && !host.startsWith("[")) return `[${host}]`;
+  return host;
+}
+
 export function buildHttpAllowlist(options: HttpAllowlistOptions = {}): HttpAllowlist {
   const env = options.env ?? process.env;
   const prefix = trimTrailingUnderscores(options.envPrefix);
@@ -146,16 +152,26 @@ export function buildHttpAllowlist(options: HttpAllowlistOptions = {}): HttpAllo
     return {};
   }
 
+  const urlHost = formatUrlHost(options.host ?? "");
   const hosts = canDefault
-    ? [`${options.host}:${port}`, `localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]
+    ? [
+        ...new Set([
+          `${urlHost}:${port}`,
+          `localhost:${port}`,
+          `127.0.0.1:${port}`,
+          `[::1]:${port}`,
+        ]),
+      ]
     : undefined;
 
   const origins = canDefault
     ? [
-        `http://${options.host}:${port}`,
-        `http://localhost:${port}`,
-        `http://127.0.0.1:${port}`,
-        `http://[::1]:${port}`,
+        ...new Set([
+          `http://${urlHost}:${port}`,
+          `http://localhost:${port}`,
+          `http://127.0.0.1:${port}`,
+          `http://[::1]:${port}`,
+        ]),
       ]
     : undefined;
 

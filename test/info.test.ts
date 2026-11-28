@@ -52,6 +52,16 @@ describe("buildServiceInfo", () => {
     expect(info.endpoints).toMatchObject({ mcp: { path: "/mcp", auth: "Bearer" } });
   });
 
+  it("does not let extra/dynamic override contract fields", () => {
+    const info = buildServiceInfo({
+      service: "demo",
+      version: "1",
+      extra: { contract: "bad", service: "bad", version: "bad" },
+      dynamic: () => ({ contract: "worse", service: "worse", version: "worse" }),
+    });
+    expect(info).toMatchObject({ contract: "info/1", service: "demo", version: "1" });
+  });
+
   it("reads the changelog head", () => {
     const dir = tempDir();
     const file = join(dir, "CHANGELOG.md");

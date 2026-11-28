@@ -33,6 +33,9 @@ await runHttp({
   `ctx.auth` / `ctx.principal`.
 - **Loopback binds may run without auth. Non-loopback binds require auth unless
   `allowAnonymous: true` is set explicitly.**
+- With a token configured, `allowAnonymous: true` also lets requests without a
+  valid token through as the configured `clientId` (or `anonymous`). Use it only
+  for genuinely public deployments.
 
 Prefer `NAME_FILE` for container secrets:
 
@@ -99,7 +102,8 @@ files: {
 ```
 
 The resolver must return an absolute path inside your controlled storage, or
-`null`. The handler supports `HEAD`, `Range`, `Content-Disposition`, and
+`null`. The id is a single URL segment: encoded separators (`%2F`, `%5C`) are
+rejected. The handler supports `HEAD`, `Range`, `Content-Disposition`, and
 `Accept-Ranges`.
 
 ## Static files and UI
@@ -134,15 +138,19 @@ apiHandler: async (req, res, url) => {
 };
 ```
 
-`/api/*` uses the same auth as `/mcp`. Return `false` for unhandled routes.
+`/api/*` uses the same auth as `/mcp`. The handler is called for every HTTP
+method; return `false` for unhandled routes and let the handler send `405` when a
+method is not supported.
 
 ## Lifecycle
 
 - `runHttp` installs SIGINT/SIGTERM handlers by default.
 - Pass `handleSignals: false` when embedding or testing.
-- Shutdown closes the HTTP server, the MCP handler, and then calls
-  `onShutdown`.
-- `createHttpServer` returns a non-listening server plus `close()`.
+- Shutdown closes the HTTP server (waiting up to `shutdownTimeoutMs`, default
+  5000 ms, then forcing open connections closed), the MCP handler, and then
+  calls `onShutdown`.
+- `createHttpServer` returns a non-listening server plus `close()`; `close()`
+  is idempotent and closes the server when it is listening.
 
 ## Creating a server per request
 

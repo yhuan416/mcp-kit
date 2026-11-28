@@ -1,6 +1,6 @@
 {
   "name": "@yhuan416/mcp-kit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Operational and interface conventions for production MCP servers: tool contracts, result envelope, health/info endpoints, auth, files, and conformance checks.",
   "type": "module",
   "license": "MIT",

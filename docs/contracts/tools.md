@@ -123,8 +123,9 @@ Always include the principal in the key when the server serves multiple users.
 
 ## Determinism
 
-`registerTools` sorts tools by name before registration. Do not rely on
-registration order for `tools/list`.
+`registerTools` sorts tools by name (codepoint order) before registration and
+rejects duplicate visible names. Do not rely on registration order for
+`tools/list`.
 
 ## Conformance
 

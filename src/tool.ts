@@ -170,7 +170,8 @@ export function registerTools(
   tools: ToolDefinition<any>[],
   options: RegisterToolsOptions = {},
 ): number {
-  const sorted = [...tools].sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = [...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const seen = new Set<string>();
   let count = 0;
 
   for (const tool of sorted) {
@@ -178,6 +179,10 @@ export function registerTools(
     if (!tool.name || typeof tool.handler !== "function") {
       throw new Error(`registerTools: invalid tool definition ${tool?.name}`);
     }
+    if (seen.has(tool.name)) {
+      throw new Error(`registerTools: duplicate tool name "${tool.name}"`);
+    }
+    seen.add(tool.name);
 
     server.registerTool(
       tool.name,

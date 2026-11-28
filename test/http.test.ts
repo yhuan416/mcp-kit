@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -69,6 +69,7 @@ async function start(extra: Partial<RunHttpOptions> = {}): Promise<string> {
     host: "127.0.0.1",
     port: 0,
     handleSignals: false,
+    shutdownTimeoutMs: 200,
     auth: { token: "secret", clientId: "tester" },
     info: createInfoEndpoint({
       service: "kit-http-test",
@@ -180,6 +181,88 @@ describe("HTTP ops endpoints", () => {
         handleSignals: false,
       }),
     ).rejects.toThrow(/without auth/);
+  });
+
+  it("returns 405 with an Allow header for wrong methods", async () => {
+    const base = await start();
+    const response = await fetch(`${base}/health`, { method: "POST" });
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toContain("GET");
+  });
+
+  it("serves readiness and returns 503 when not ready", async () => {
+    const ready = await start({ ready: { ok: true } });
+    expect((await fetch(`${ready}/ready`)).status).toBe(200);
+    const notReady = await start({ ready: () => ({ ok: false }) });
+    expect((await fetch(`${notReady}/ready`)).status).toBe(503);
+  });
+
+  it("rejects encoded path separators in file ids", async () => {
+    const dir = tempDir();
+    const file = join(dir, "dump.bin");
+    writeFileSync(file, "data");
+    const base = await start({ files: { resolve: () => file } });
+    const response = await fetch(`${base}/files/a%2Fb`, { headers: bearer() });
+    expect(response.status).toBe(404);
+  });
+
+  it("passes all HTTP methods to the app API handler", async () => {
+    const base = await start({
+      apiHandler: (req, res, url) => {
+        if (req.method === "PUT" && url.pathname === "/api/item") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true }));
+          return true;
+        }
+        return false;
+      },
+    });
+    const response = await fetch(`${base}/api/item`, { method: "PUT", headers: bearer() });
+    expect(response.status).toBe(200);
+  });
+
+  it("serves a UI entry and whitelisted vendor assets", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "index.html"), "<h1>ui</h1>");
+    mkdirSync(join(dir, "vendor"));
+    writeFileSync(join(dir, "vendor", "app.js"), "console.log('ok')");
+    const base = await start({
+      webDir: dir,
+      vendor: { "/vendor/app.js": { file: "vendor/app.js", type: "text/javascript" } },
+    });
+    const index = await fetch(`${base}/`);
+    expect(index.status).toBe(200);
+    expect(await index.text()).toContain("ui");
+    const asset = await fetch(`${base}/vendor/app.js`);
+    expect(asset.status).toBe(200);
+    expect(await asset.text()).toContain("console.log");
+    const post = await fetch(`${base}/`, { method: "POST" });
+    expect(post.status).toBe(405);
+  });
+
+  it("serves a static directory with an extension allowlist", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "a.txt"), "ok");
+    writeFileSync(join(dir, "a.bin"), "no");
+    const base = await start({ static: { root: dir, extensions: [".txt"] } });
+    const allowed = await fetch(`${base}/static/a.txt`);
+    expect(allowed.status).toBe(200);
+    const denied = await fetch(`${base}/static/a.bin`);
+    expect(denied.status).toBe(404);
+  });
+
+  it("honors allowAnonymous for token-configured servers", async () => {
+    const dir = tempDir();
+    const file = join(dir, "public.bin");
+    writeFileSync(file, "public");
+    const base = await start({
+      auth: { token: "secret", clientId: "tester" },
+      allowAnonymous: true,
+      files: { resolve: () => file },
+    });
+    const response = await fetch(`${base}/files/public.bin`);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("public");
   });
 
   it("propagates auth and HTTP context to tools", async () => {

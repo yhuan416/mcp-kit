@@ -34,15 +34,16 @@ export function parseToolResult(result: {
 /** Minimal stdio client for smoke tests. */
 export class MCPClient {
   private readonly transport: StdioClientTransport;
+  private readonly connectTimeout?: number;
   readonly client: Client;
 
   constructor(command: string, args: string[] = [], options: MCPClientOptions = {}) {
+    this.connectTimeout = options.timeout;
     this.transport = new StdioClientTransport({
       command,
       args,
       ...(options.env ? { env: options.env } : {}),
       stderr: options.stderr ?? "pipe",
-      ...(options.timeout ? { timeout: options.timeout } : {}),
     });
     this.client = new Client(
       { name: options.clientName ?? "mcp-kit-smoke", version: "0.1.0" },
@@ -51,7 +52,10 @@ export class MCPClient {
   }
 
   async start(): Promise<Client> {
-    await this.client.connect(this.transport);
+    await this.client.connect(
+      this.transport,
+      this.connectTimeout === undefined ? undefined : { timeout: this.connectTimeout },
+    );
     return this.client;
   }
 
