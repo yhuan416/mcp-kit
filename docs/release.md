@@ -7,8 +7,8 @@ in the repository.
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| `CI` | push to `main`, pull request | Node 22/24: typecheck, lint, test, build, pack, production audit |
-| `CodeQL` | push to `main`, PR, weekly | JavaScript/TypeScript security analysis |
+| `CI` | push to `master`, pull request | Node 22/24: typecheck, lint, test, build, pack, production audit |
+| `CodeQL` | push to `master`, PR, weekly | JavaScript/TypeScript security analysis |
 | `Release` | tag `vX.Y.Z`, manual | Verify, build, and publish to npm |
 | Dependabot | weekly | npm and GitHub Actions updates |
 
@@ -22,7 +22,7 @@ The package is scoped and `publishConfig.access` is `public`.
    token that can publish `@yhuan416/*`.
 2. Create an environment named `npm` in **Settings → Environments** and add
    required reviewers if you want a manual publish gate.
-3. Bump `package.json` and `package-lock.json`, merge to `main`.
+3. Bump `package.json` and `package-lock.json`, merge to `master`.
 4. Tag and push:
 
 ```bash
@@ -49,7 +49,7 @@ Until then, keep `NPM_TOKEN` limited to the `npm` environment.
 
 ## Branch protection / rulesets
 
-Configure a ruleset for `main`:
+Configure a ruleset for `master`:
 
 - Require a pull request before merging (1 approval).
 - Require status checks:
@@ -79,11 +79,11 @@ Configure a tag ruleset for `v*`:
 
 ## Checklist before the first release
 
-- [ ] CI green on `main` (Node 22 and 24).
+- [ ] CI green on `master` (Node 22 and 24).
 - [ ] CodeQL green.
 - [ ] `NPM_TOKEN` secret set (or trusted publishing configured).
 - [ ] `npm` environment created (optional gate).
-- [ ] `main` ruleset requires the checks above.
+- [ ] `master` ruleset requires the checks above.
 - [ ] `v*` tag ruleset restricts creation.
 - [ ] Secret scanning and push protection enabled.
 - [ ] `package.json` version matches the tag.
