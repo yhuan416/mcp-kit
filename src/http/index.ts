@@ -383,7 +383,7 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
         error: error instanceof Error ? error.message : String(error),
       });
       if (!res.headersSent) {
-        jsonRpcError(res, 500, -32603, error instanceof Error ? error.message : String(error));
+        jsonRpcError(res, 500, -32603, "Internal server error");
       } else {
         res.end();
       }
