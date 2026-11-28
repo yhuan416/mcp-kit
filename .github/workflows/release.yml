@@ -91,7 +91,7 @@ jobs:
         run: |
           NAME="$(node -p "require('./package.json').name")"
           VERSION="$(node -p "require('./package.json').version")"
-          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+          if npm view --prefer-online "$NAME@$VERSION" version >/dev/null 2>&1; then
             echo "published=true" >> "$GITHUB_OUTPUT"
             echo "$NAME@$VERSION is already on the registry; skipping publish."
           else
@@ -107,7 +107,20 @@ jobs:
         # is only a fallback for a package without a trusted publisher yet.
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+        run: |
+          NAME="$(node -p "require('./package.json').name")"
+          VERSION="$(node -p "require('./package.json').version")"
+          if npm publish --provenance --access public; then
+            exit 0
+          fi
+          # npm can report a duplicate PUT as an error after the registry has
+          # already accepted the version. Treat that as success only if the
+          # exact version is now visible.
+          if npm view --prefer-online "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "npm publish reported an error, but $NAME@$VERSION exists on the registry; treating as success."
+            exit 0
+          fi
+          exit 1
 
       - name: Publish dry run
         if: github.event_name == 'workflow_dispatch' && inputs.dry_run
