@@ -110,6 +110,7 @@ await runHttp({
 - [Environment contract](docs/contracts/env.md)
 - [Security baseline](docs/security.md)
 - [Migrating a vendored `src/sdk`](docs/migration.md)
+- [Release and repository settings](docs/release.md)
 
 ## Design rules
 
