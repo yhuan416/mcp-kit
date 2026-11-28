@@ -47,9 +47,7 @@ Operations that verify device/service state can attach assertion failures:
   "error": { "code": "ASSERTION_FAILED", "message": "register mismatch" },
   "assert": {
     "matched": false,
-    "failures": [
-      { "path": "registers.status", "actual": 0, "expected": 1 }
-    ]
+    "failures": [{ "path": "registers.status", "actual": 0, "expected": 1 }]
   },
   "durationMs": 8
 }
@@ -60,19 +58,19 @@ Operations that verify device/service state can attach assertion failures:
 Use stable string codes. The kit ships these conventions; domains may add their
 own prefixed codes.
 
-| Code | Meaning |
-| --- | --- |
-| `INVALID_ARGUMENT` | Input failed schema or semantic validation |
-| `NOT_FOUND` | Requested resource does not exist |
-| `ALREADY_EXISTS` | Resource already exists |
-| `FAILED_PRECONDITION` | Current state does not allow the operation |
-| `UNAUTHENTICATED` | Missing or invalid credentials |
-| `PERMISSION_DENIED` | Authenticated but not allowed |
-| `UNAVAILABLE` | Dependency/transport temporarily unavailable |
-| `DEADLINE_EXCEEDED` | Operation exceeded its deadline |
-| `CANCELLED` | Operation was cancelled |
-| `ASSERTION_FAILED` | Post-condition/assertion mismatch |
-| `INTERNAL` | Unexpected server error |
+| Code                  | Meaning                                      |
+| --------------------- | -------------------------------------------- |
+| `INVALID_ARGUMENT`    | Input failed schema or semantic validation   |
+| `NOT_FOUND`           | Requested resource does not exist            |
+| `ALREADY_EXISTS`      | Resource already exists                      |
+| `FAILED_PRECONDITION` | Current state does not allow the operation   |
+| `UNAUTHENTICATED`     | Missing or invalid credentials               |
+| `PERMISSION_DENIED`   | Authenticated but not allowed                |
+| `UNAVAILABLE`         | Dependency/transport temporarily unavailable |
+| `DEADLINE_EXCEEDED`   | Operation exceeded its deadline              |
+| `CANCELLED`           | Operation was cancelled                      |
+| `ASSERTION_FAILED`    | Post-condition/assertion mismatch            |
+| `INTERNAL`            | Unexpected server error                      |
 
 ## Helpers
 
@@ -103,7 +101,10 @@ format. Direct calls through `invokeTool` (HTTP API, tests, web UI) use the kit'
 
 ## Text and structure
 
-For `0.1.x`, the envelope is returned as JSON text in `content[0].text`. This is
-intentional: agents can read it, scripts can parse it, and clients that only
-support text still work. `structuredContent` will be added when output schemas
-are adopted consistently.
+The envelope is returned as JSON text in `content[0].text`. This is intentional:
+agents can read it, scripts can parse it, and clients that only support text
+still work.
+
+When a tool declares `outputSchema` and its response is a plain object, the kit
+also sets `structuredContent` to that response. The text envelope remains for
+compatibility.

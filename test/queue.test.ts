@@ -29,6 +29,16 @@ describe("serialQueue", () => {
     expect(order).toEqual([1, 2]);
   });
 
+  it("does not pass the previous value to the next task", async () => {
+    const queue = serialQueue();
+    let received: unknown = "sentinel";
+    await queue.run(undefined, async () => 1);
+    await queue.run(undefined, ((value?: unknown) => {
+      received = value;
+    }) as () => void);
+    expect(received).toBeUndefined();
+  });
+
   it("does not block after a rejection", async () => {
     const queue = serialQueue();
     const first = queue.run(undefined, async () => {

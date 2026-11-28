@@ -1,4 +1,4 @@
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, realpathSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
 
@@ -25,11 +25,45 @@ export function mimeType(path: string): string {
   return MIME[extname(path).toLowerCase()] ?? "application/octet-stream";
 }
 
+function isInside(base: string, target: string): boolean {
+  const prefix = base.endsWith(sep) ? base : base + sep;
+  return target === base || target.startsWith(prefix);
+}
+
+/**
+ * Resolve a relative path inside a real root. Symlinks that point outside the
+ * root are rejected. Missing targets are returned so the caller can answer 404.
+ */
 export function resolveInside(root: string, relative: string): string | undefined {
-  const base = resolve(root);
+  let base: string;
+  try {
+    base = realpathSync(root);
+  } catch {
+    return undefined;
+  }
   const target = resolve(base, relative);
-  if (target !== base && !target.startsWith(base + sep)) return undefined;
-  return target;
+  if (!isInside(base, target)) return undefined;
+  try {
+    const real = realpathSync(target);
+    return isInside(base, real) ? real : undefined;
+  } catch {
+    return target;
+  }
+}
+
+function pipeFile(
+  res: import("node:http").ServerResponse,
+  stream: ReturnType<typeof createReadStream>,
+): void {
+  stream.on("error", () => {
+    if (!res.headersSent) {
+      res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: { code: "READ_ERROR", message: "read failed" } }));
+    } else {
+      res.destroy();
+    }
+  });
+  stream.pipe(res);
 }
 
 export interface SendFileOptions {
@@ -73,6 +107,7 @@ export function sendFile(
   const headers: Record<string, string | number> = {
     "content-type": type,
     "accept-ranges": "bytes",
+    "x-content-type-options": "nosniff",
     ...(options.cacheControl ? { "cache-control": options.cacheControl } : {}),
     ...(options.downloadName
       ? { "content-disposition": contentDisposition(options.downloadName) }
@@ -114,7 +149,7 @@ export function sendFile(
       res.end();
       return;
     }
-    createReadStream(file, { start, end }).pipe(res);
+    pipeFile(res, createReadStream(file, { start, end }));
     return;
   }
 
@@ -123,5 +158,5 @@ export function sendFile(
     res.end();
     return;
   }
-  createReadStream(file).pipe(res);
+  pipeFile(res, createReadStream(file));
 }

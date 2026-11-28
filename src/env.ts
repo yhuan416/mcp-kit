@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 
 export interface EnvOptions {
-  env?: NodeJS.ProcessEnv;
+  env?: Record<string, string | undefined>;
 }
 
 export interface IntOptions extends EnvOptions {
@@ -53,8 +53,9 @@ export function readSecret(name: string, options: EnvOptions = {}): string | und
 export function envInt(name: string, options: IntOptions = {}): number | undefined {
   const env = options.env ?? process.env;
   const raw = env[name];
-  if (raw === undefined || raw === "") return options.fallback;
-  const value = Number(raw);
+  const text = raw?.trim();
+  if (text === undefined || text === "") return options.fallback;
+  const value = Number(text);
   if (!Number.isFinite(value)) throw new Error(`${name} must be a number`);
   if (options.min !== undefined && value < options.min) {
     throw new Error(`${name} must be >= ${options.min}`);

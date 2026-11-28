@@ -8,7 +8,8 @@ export interface ConformanceIssue {
 }
 
 const TOOL_NAME = /^[a-z][a-z0-9_-]{0,127}$/;
-const SECRET_KEY = /^(token|password|secret|api[_-]?key|private[_-]?key)$/i;
+const SECRET_KEY =
+  /^(token|password|secret|api[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token)$/i;
 
 export interface ConformanceOptions {
   /** Require a `service_info` tool. Defaults to true. */
@@ -78,14 +79,14 @@ export function checkToolDefinitions(
   return issues;
 }
 
-function checkSecretKeys(
-  section: Record<string, unknown> | undefined,
-  path: string,
-  issues: ConformanceIssue[],
-  depth = 0,
-): void {
-  if (!section || depth > 5) return;
-  for (const [key, value] of Object.entries(section)) {
+function scanSecretKeys(value: unknown, path: string, issues: ConformanceIssue[], depth = 0): void {
+  if (depth > 6 || value === null || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => scanSecretKeys(item, `${path}[${index}]`, issues, depth + 1));
+    return;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "labels") continue; // labels are display strings, not values
     if (SECRET_KEY.test(key)) {
       issues.push({
         level: "error",
@@ -93,9 +94,7 @@ function checkSecretKeys(
         message: `${path}.${key}: /info must not expose secret fields`,
       });
     }
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-      checkSecretKeys(value as Record<string, unknown>, `${path}.${key}`, issues, depth + 1);
-    }
+    scanSecretKeys(child, `${path}.${key}`, issues, depth + 1);
   }
 }
 
@@ -123,9 +122,7 @@ export function checkServiceInfo(info: ServiceInfo): ConformanceIssue[] {
       message: "deployment.uptimeSeconds must be a number",
     });
   }
-  checkSecretKeys(info.deployment, "deployment", issues);
-  checkSecretKeys(info.storage, "storage", issues);
-  checkSecretKeys(info.limits, "limits", issues);
+  scanSecretKeys(info, "info", issues);
   return issues;
 }
 

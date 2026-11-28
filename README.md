@@ -60,6 +60,10 @@ runStdio(() => buildServer({ name: "my-server", version: "1.0.0", tools: [echo] 
 ```ts
 import { runHttp } from "@yhuan416/mcp-kit/http";
 import { createInfoEndpoint } from "@yhuan416/mcp-kit/info";
+import { readSecret } from "@yhuan416/mcp-kit/env";
+
+const token = readSecret("MY_SERVER_HTTP_TOKEN");
+if (!token) throw new Error("MY_SERVER_HTTP_TOKEN is required");
 
 const info = createInfoEndpoint({
   service: "my-server",
@@ -77,7 +81,7 @@ await runHttp({
   name: "my-server",
   host: "127.0.0.1",
   port: 8787,
-  auth: { token: process.env.MY_SERVER_HTTP_TOKEN! },
+  auth: { token },
   info,
 });
 ```
@@ -127,7 +131,7 @@ await runHttp({
 
 ## Status
 
-`0.1.x` — core and ops surface. Async protocol features (Tasks, Events,
+`0.2.x` — core and ops surface. Async protocol features (Tasks, Events,
 webhooks) are intentionally out of scope for this package version.
 
 ## License

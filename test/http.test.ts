@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -95,6 +95,22 @@ describe("HTTP ops endpoints", () => {
     expect(await response.json()).toMatchObject({ ok: true, service: "kit-http-test" });
   });
 
+  it("returns 500 for an unserializable health payload", async () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const base = await start({ health: circular });
+    const response = await fetch(`${base}/health`);
+    expect(response.status).toBe(500);
+    expect(await response.text()).toContain("SERIALIZATION_ERROR");
+  });
+
+  it("sets Content-Length on HEAD health", async () => {
+    const base = await start({ health: { ok: true } });
+    const response = await fetch(`${base}/health`, { method: "HEAD" });
+    expect(response.status).toBe(200);
+    expect(Number(response.headers.get("content-length"))).toBeGreaterThan(0);
+  });
+
   it("serves /info as JSON and HTML without auth and without secrets", async () => {
     const base = await start();
     const json = await fetch(`${base}/info`);
@@ -107,6 +123,19 @@ describe("HTTP ops endpoints", () => {
     expect(html.status).toBe(200);
     expect(html.headers.get("content-type")).toContain("text/html");
     expect(await html.text()).toContain("kit-http-test");
+  });
+
+  it("negotiates HTML for a plain info object", async () => {
+    const base = await start({
+      info: { contract: "info/1", service: "plain-info", version: "1.0.0" },
+    });
+    const html = await fetch(`${base}/info`, { headers: { accept: "text/html" } });
+    expect(html.status).toBe(200);
+    expect(html.headers.get("content-type")).toContain("text/html");
+    expect(await html.text()).toContain("plain-info");
+    const json = await fetch(`${base}/info`, { headers: { accept: "application/json" } });
+    expect(json.headers.get("content-type")).toContain("application/json");
+    expect(await json.json()).toMatchObject({ contract: "info/1", service: "plain-info" });
   });
 
   it("requires auth for /mcp", async () => {
@@ -166,6 +195,27 @@ describe("HTTP ops endpoints", () => {
     expect(await range.text()).toBe("234");
   });
 
+  it("applies the loopback allowlist when the bound port is ephemeral", async () => {
+    const base = await start();
+    const response = await fetch(`${base}/health`, {
+      headers: { origin: "https://evil.example" },
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it("enforces Origin when only allowedHosts is configured", async () => {
+    const base = await start({ allowedHosts: ["127.0.0.1"] });
+    const denied = await fetch(`${base}/health`, {
+      headers: { origin: "https://evil.example" },
+    });
+    expect(denied.status).toBe(403);
+    const port = new URL(base).port;
+    const allowed = await fetch(`${base}/health`, {
+      headers: { origin: `http://127.0.0.1:${port}` },
+    });
+    expect(allowed.status).toBe(200);
+  });
+
   it("rejects a disallowed Host", async () => {
     const base = await start({ allowedHosts: ["example.com"] });
     const response = await fetch(`${base}/health`);
@@ -206,6 +256,20 @@ describe("HTTP ops endpoints", () => {
     expect(response.status).toBe(404);
   });
 
+  it("survives an onError hook that throws", async () => {
+    const base = await start({
+      apiHandler: () => {
+        throw new Error("boom");
+      },
+      onError: () => {
+        throw new Error("hook failed");
+      },
+    });
+    const response = await fetch(`${base}/api/item`, { headers: bearer() });
+    expect(response.status).toBe(500);
+    expect(await response.text()).toContain("Internal server error");
+  });
+
   it("passes all HTTP methods to the app API handler", async () => {
     const base = await start({
       apiHandler: (req, res, url) => {
@@ -240,6 +304,27 @@ describe("HTTP ops endpoints", () => {
     expect(post.status).toBe(405);
   });
 
+  it("rejects a static symlink that escapes the root", async () => {
+    const root = tempDir();
+    const outside = tempDir();
+    const secret = join(outside, "secret.txt");
+    writeFileSync(secret, "secret");
+    symlinkSync(secret, join(root, "link.txt"));
+    const base = await start({ static: { root, extensions: [".txt"] } });
+    const response = await fetch(`${base}/static/link.txt`);
+    expect(response.status).toBe(400);
+  });
+
+  it("sets X-Content-Type-Options on file responses", async () => {
+    const dir = tempDir();
+    const file = join(dir, "a.txt");
+    writeFileSync(file, "ok");
+    const base = await start({ static: { root: dir } });
+    const response = await fetch(`${base}/static/a.txt`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
   it("serves a static directory with an extension allowlist", async () => {
     const dir = tempDir();
     writeFileSync(join(dir, "a.txt"), "ok");
@@ -249,6 +334,48 @@ describe("HTTP ops endpoints", () => {
     expect(allowed.status).toBe(200);
     const denied = await fetch(`${base}/static/a.bin`);
     expect(denied.status).toBe(404);
+  });
+
+  it("rejects an empty auth object instead of silently allowing anonymous", async () => {
+    await expect(
+      runHttp({
+        createServer: () => buildServer({ name: "kit-http-test", version: "0.1.0", tools: [echo] }),
+        host: "127.0.0.1",
+        port: 0,
+        handleSignals: false,
+        auth: {},
+      }),
+    ).rejects.toThrow(/allowAnonymous: true/);
+  });
+
+  it("rejects a bad token even when anonymous access is enabled", async () => {
+    const base = await start({
+      auth: { token: "secret", clientId: "tester" },
+      allowAnonymous: true,
+    });
+    const response = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer wrong" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(response.status).toBe(401);
+  });
+
+  it("supports the legacy boolean authorize callback", async () => {
+    const dir = tempDir();
+    const file = join(dir, "legacy.bin");
+    writeFileSync(file, "legacy");
+    const base = await start({
+      auth: undefined,
+      authorize: (req) => req.headers.authorization === "Bearer legacy",
+      files: { resolve: () => file },
+    });
+    expect((await fetch(`${base}/files/legacy.bin`)).status).toBe(401);
+    const allowed = await fetch(`${base}/files/legacy.bin`, {
+      headers: { authorization: "Bearer legacy" },
+    });
+    expect(allowed.status).toBe(200);
+    expect(await allowed.text()).toBe("legacy");
   });
 
   it("honors allowAnonymous for token-configured servers", async () => {

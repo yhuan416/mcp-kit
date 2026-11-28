@@ -15,6 +15,6 @@ const echo = defineTool({
   handler: async ({ message }) => ok({ message }),
 });
 
-runStdio(() => buildServer({ name: "stdio-basic", version: "0.1.0", tools: [echo] }), {
+runStdio(() => buildServer({ name: "stdio-basic", version: "0.2.0", tools: [echo] }), {
   name: "stdio-basic",
 });

@@ -20,7 +20,6 @@ const tool = defineTool({
     openWorldHint: false,
   },
   hidden: false,
-  cache: { ttlMs: 30_000, scope: "private" },
   handler: async (args, ctx) => ({ ok: true, response: { items: [] } }),
 });
 ```
@@ -57,20 +56,20 @@ Keep the first sentence short; clients often show only one line.
 
 ## Output schema
 
-`outputSchema` is optional. When provided, return a response that matches it.
-The kit does not wrap structured content yet; the envelope is also available as
-text for compatibility.
+`outputSchema` is optional. When provided, return a response that matches it;
+if the response is a plain object, the kit also exposes it as
+`structuredContent`. The text envelope remains available for compatibility.
 
 ## Annotations
 
 Set all four hints:
 
-| Hint | Meaning |
-| --- | --- |
-| `readOnlyHint` | Does not modify state |
-| `destructiveHint` | May delete/overwrite data |
-| `idempotentHint` | Repeating with the same input is safe |
-| `openWorldHint` | Interacts with external systems |
+| Hint              | Meaning                               |
+| ----------------- | ------------------------------------- |
+| `readOnlyHint`    | Does not modify state                 |
+| `destructiveHint` | May delete/overwrite data             |
+| `idempotentHint`  | Repeating with the same input is safe |
+| `openWorldHint`   | Interacts with external systems       |
 
 Missing annotations are a conformance warning.
 
@@ -126,6 +125,18 @@ Always include the principal in the key when the server serves multiple users.
 `registerTools` sorts tools by name (codepoint order) before registration and
 rejects duplicate visible names. Do not rely on registration order for
 `tools/list`.
+
+## Cache hints
+
+Per-tool `cache` is reserved and currently ignored. Use the SDK's list/read cache
+hints on the server instead:
+
+```ts
+buildServer({
+  ...,
+  cacheHints: { "tools/list": { ttlMs: 30_000, cacheScope: "public" } },
+});
+```
 
 ## Conformance
 

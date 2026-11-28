@@ -7,8 +7,15 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import { buildHttpAllowlist, isLoopback } from "../env.js";
 import { defaultLogger } from "../logger.js";
 import type { Logger } from "../types.js";
-import type { InfoEndpoint, ServiceInfo } from "../info/index.js";
-import { createTokenAuthorizer, type Authorize, type BearerAuthConfig } from "./auth.js";
+import type { InfoEndpoint, HeaderSource, ServiceInfo } from "../info/index.js";
+import { negotiateInfoFormat, renderInfoHtml } from "../info/page.js";
+import {
+  anonymousAuthInfo,
+  createTokenAuthorizer,
+  isAuthInfo,
+  type Authorize,
+  type BearerAuthConfig,
+} from "./auth.js";
 import { mimeType, resolveInside, sendFile } from "./files.js";
 
 export type { Authorize, BearerAuthConfig } from "./auth.js";
@@ -49,6 +56,8 @@ export interface HttpServerOptions {
   info?:
     InfoEndpoint | ServiceInfo | string | ((req: IncomingMessage) => unknown | Promise<unknown>);
   auth?: BearerAuthConfig | Authorize;
+  /** Legacy boolean authorizer; `true` maps to an anonymous AuthInfo. Prefer `auth`. */
+  authorize?: (req: IncomingMessage) => boolean | Promise<boolean>;
   bodyLimit?: number;
   allowedHosts?: string[];
   allowedOrigins?: string[];
@@ -96,10 +105,17 @@ function writeJson(res: ServerResponse, status: number, value: unknown): void {
   try {
     body = JSON.stringify(value ?? null);
   } catch {
-    body = JSON.stringify({
+    const errorBody = JSON.stringify({
       ok: false,
       error: { code: "SERIALIZATION_ERROR", message: "response is not serializable" },
     });
+    res.writeHead(500, {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "content-length": Buffer.byteLength(errorBody),
+    });
+    res.end(errorBody);
+    return;
   }
   res.writeHead(status, {
     "cache-control": "no-store",
@@ -110,16 +126,25 @@ function writeJson(res: ServerResponse, status: number, value: unknown): void {
 }
 
 function methodNotAllowed(res: ServerResponse, methods: string[]): void {
+  const body = JSON.stringify({
+    ok: false,
+    error: { code: "METHOD_NOT_ALLOWED", message: "method not allowed" },
+  });
   res.writeHead(405, {
     allow: methods.join(", "),
+    "cache-control": "no-store",
     "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(body),
   });
-  res.end(
-    JSON.stringify({
-      ok: false,
-      error: { code: "METHOD_NOT_ALLOWED", message: "method not allowed" },
-    }),
-  );
+  res.end(body);
+}
+
+function safeOnError(callback: ((error: unknown) => void) | undefined, error: unknown): void {
+  try {
+    callback?.(error);
+  } catch {
+    // Observability hooks must not break the request path.
+  }
 }
 
 function header(req: IncomingMessage, name: string): string | undefined {
@@ -127,24 +152,59 @@ function header(req: IncomingMessage, name: string): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-function hostAllowed(req: IncomingMessage, allowedHosts: string[] | undefined): boolean {
-  if (!allowedHosts?.length) return true;
-  const host = header(req, "host");
-  if (!host) return false;
-  const hostname = host.replace(/:\d+$/, "");
-  return allowedHosts.includes(host) || allowedHosts.includes(hostname);
+function hostnameOf(value: string): string | undefined {
+  try {
+    return new URL(value.includes("://") ? value : `http://${value}`).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
 }
 
-function originAllowed(req: IncomingMessage, allowedOrigins: string[] | undefined): boolean {
-  if (!allowedOrigins?.length) return true;
+function hostMatches(host: string, allowed: string[]): boolean {
+  const hostname = host.replace(/:\d+$/, "").toLowerCase();
+  return allowed.some((entry) => {
+    const value = entry.toLowerCase();
+    return value === host.toLowerCase() || hostnameOf(value) === hostname;
+  });
+}
+
+function hostAllowed(
+  req: IncomingMessage,
+  allowedHosts: string[] | undefined,
+  allowedOrigins: string[] | undefined,
+): boolean {
+  const host = header(req, "host");
+  if (!allowedHosts?.length && !allowedOrigins?.length) return true;
+  if (!host) return false;
+  if (allowedHosts?.length) return hostMatches(host, allowedHosts);
+  const hostname = host.replace(/:\d+$/, "").toLowerCase();
+  return (allowedOrigins ?? []).some((origin) => hostnameOf(origin) === hostname);
+}
+
+function originAllowed(
+  req: IncomingMessage,
+  allowedOrigins: string[] | undefined,
+  allowedHosts: string[] | undefined,
+): boolean {
   const origin = header(req, "origin");
   if (!origin) return true; // non-browser clients usually omit Origin
-  return allowedOrigins.includes(origin);
+  if (allowedOrigins?.length) return allowedOrigins.includes(origin);
+  if (allowedHosts?.length) {
+    const hostname = hostnameOf(origin);
+    return hostname !== undefined && allowedHosts.some((host) => hostnameOf(host) === hostname);
+  }
+  return true;
 }
 
-function normalizeAuthorize(auth: BearerAuthConfig | Authorize | undefined): Authorize | undefined {
-  if (!auth) return undefined;
-  return typeof auth === "function" ? auth : createTokenAuthorizer(auth);
+function normalizeAuthorize(
+  auth: BearerAuthConfig | Authorize | undefined,
+  legacy: ((req: IncomingMessage) => boolean | Promise<boolean>) | undefined,
+): Authorize | undefined {
+  if (auth) return typeof auth === "function" ? auth : createTokenAuthorizer(auth);
+  if (legacy) {
+    return async (req) => ((await legacy(req)) ? anonymousAuthInfo() : false);
+  }
+  return undefined;
 }
 
 /**
@@ -164,7 +224,7 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
   const infoPath = options.infoPath === undefined ? "/info" : options.infoPath;
   const bodyLimit = options.bodyLimit ?? 4 * MIB;
   const logger = options.logger ?? defaultLogger;
-  const authorize = normalizeAuthorize(options.auth);
+  const authorize = normalizeAuthorize(options.auth, options.authorize);
 
   const mcpHandler = createMcpHandler(options.createServer, {
     legacy: options.mcp?.legacy ?? "stateless",
@@ -172,22 +232,23 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
     maxRequestBodySize: bodyLimit,
     onerror: (error) => {
       logger.error("MCP handler error", { error: error.message });
-      options.onError?.(error);
+      safeOnError(options.onError, error);
     },
   });
   const nodeHandler = toNodeHandler(mcpHandler, {
     maxRequestBodySize: bodyLimit,
-    onerror: (error) => options.onError?.(error),
+    onerror: (error) => safeOnError(options.onError, error),
   });
 
   const authenticate = async (req: IncomingMessage): Promise<AuthInfo | undefined | false> => {
     if (!authorize) return undefined;
     const auth = await authorize(req);
-    if (auth) {
-      (req as IncomingMessage & { auth?: AuthInfo }).auth = auth;
-      return auth;
+    if (auth === false || auth === undefined) return false;
+    if (!isAuthInfo(auth)) {
+      throw new Error("auth callback must return an AuthInfo object or false");
     }
-    return false;
+    (req as IncomingMessage & { auth?: AuthInfo }).auth = auth;
+    return auth;
   };
 
   const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -200,11 +261,11 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
     }
 
     try {
-      if (!hostAllowed(req, options.allowedHosts)) {
+      if (!hostAllowed(req, options.allowedHosts, options.allowedOrigins)) {
         jsonError(res, 403, "FORBIDDEN_HOST", "host not allowed");
         return;
       }
-      if (!originAllowed(req, options.allowedOrigins)) {
+      if (!originAllowed(req, options.allowedOrigins, options.allowedHosts)) {
         jsonError(res, 403, "FORBIDDEN_ORIGIN", "origin not allowed");
         return;
       }
@@ -219,7 +280,12 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
             ? await options.health(req)
             : (options.health ?? { ok: true, service: name });
         if (req.method === "HEAD") {
-          res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+          const body = JSON.stringify(value ?? null);
+          res.writeHead(200, {
+            "cache-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": Buffer.byteLength(body),
+          });
           res.end();
           return;
         }
@@ -238,7 +304,12 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
           value !== false &&
           (typeof value !== "object" || value === null || (value as { ok?: boolean }).ok !== false);
         if (req.method === "HEAD") {
-          res.writeHead(ok ? 200 : 503, { "content-type": "application/json; charset=utf-8" });
+          const body = JSON.stringify(value === false ? { ok: false } : (value ?? null));
+          res.writeHead(ok ? 200 : 503, {
+            "cache-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": Buffer.byteLength(body),
+          });
           res.end();
           return;
         }
@@ -267,18 +338,27 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
           res.end(req.method === "HEAD" ? undefined : value);
           return;
         }
-        if (req.method === "HEAD") {
-          const body = JSON.stringify(value ?? null);
+
+        if (negotiateInfoFormat(req as HeaderSource, url) === "html") {
+          const html = renderInfoHtml(value as ServiceInfo);
           res.writeHead(200, {
             vary: "Accept",
             "cache-control": "no-store",
-            "content-type": "application/json; charset=utf-8",
-            "content-length": Buffer.byteLength(body),
+            "content-type": "text/html; charset=utf-8",
+            "content-length": Buffer.byteLength(html),
           });
-          res.end();
+          res.end(req.method === "HEAD" ? undefined : html);
           return;
         }
-        writeJson(res, 200, value);
+
+        const body = JSON.stringify(value ?? null);
+        res.writeHead(200, {
+          vary: "Accept",
+          "cache-control": "no-store",
+          "content-type": "application/json; charset=utf-8",
+          "content-length": Buffer.byteLength(body),
+        });
+        res.end(req.method === "HEAD" ? undefined : body);
         return;
       }
 
@@ -431,7 +511,7 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
       logger.error("HTTP request failed", {
         error: error instanceof Error ? error.message : String(error),
       });
-      options.onError?.(error);
+      safeOnError(options.onError, error);
       if (!res.headersSent) {
         jsonRpcError(res, 500, -32603, "Internal server error");
       } else {
@@ -499,14 +579,25 @@ export async function runHttp(options: RunHttpOptions): Promise<RunningHttpServe
   const port = options.port ?? 8787;
   const logger = options.logger ?? defaultLogger;
 
-  if (!isLoopback(host) && !options.auth && !options.allowAnonymous) {
+  const authToken =
+    options.auth && typeof options.auth === "object" ? options.auth.token?.trim() : undefined;
+  const hasAuth =
+    typeof options.auth === "function" ||
+    typeof options.authorize === "function" ||
+    Boolean(authToken);
+  if (!isLoopback(host) && !hasAuth && !options.allowAnonymous) {
     throw new Error(
-      `refusing to bind ${host} without auth; set auth or explicitly allowAnonymous: true`,
+      `refusing to bind ${host} without auth; set auth.token or explicitly allowAnonymous: true`,
     );
   }
 
-  const allowlist =
-    options.allowedHosts || options.allowedOrigins
+  const lateAllowlist =
+    !options.allowedHosts && !options.allowedOrigins && port === 0 && isLoopback(host);
+  const lateHosts: string[] = [];
+  const lateOrigins: string[] = [];
+  const allowlist = lateAllowlist
+    ? { allowedHosts: lateHosts, allowedOrigins: lateOrigins }
+    : options.allowedHosts || options.allowedOrigins
       ? {
           ...(options.allowedHosts ? { allowedHosts: options.allowedHosts } : {}),
           ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
@@ -540,6 +631,15 @@ export async function runHttp(options: RunHttpOptions): Promise<RunningHttpServe
 
   const address = handle.server.address();
   const boundPort = typeof address === "object" && address ? address.port : port;
+  if (lateAllowlist) {
+    const built = buildHttpAllowlist({
+      host,
+      port: boundPort,
+      envPrefix: options.envPrefix,
+    });
+    lateHosts.push(...(built.allowedHosts ?? []));
+    lateOrigins.push(...(built.allowedOrigins ?? []));
+  }
   const mcpPath = options.path ?? "/mcp";
 
   logger.info("MCP server started", {

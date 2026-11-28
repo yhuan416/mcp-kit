@@ -1,6 +1,6 @@
 {
   "name": "@yhuan416/mcp-kit",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Operational and interface conventions for production MCP servers: tool contracts, result envelope, health/info endpoints, auth, files, and conformance checks.",
   "type": "module",
   "license": "MIT",
@@ -66,7 +66,8 @@
     "docs",
     "CHANGELOG.md",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "SECURITY.md"
   ],
   "sideEffects": false,
   "publishConfig": {
@@ -80,7 +81,8 @@
     "test:watch": "vitest",
     "lint": "eslint . && prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"examples/**/*.ts\"",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"examples/**/*.ts\"",
-    "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build"
+    "prepublishOnly": "npm run typecheck && npm run lint && npm test",
+    "prepack": "npm run build"
   },
   "peerDependencies": {
     "@modelcontextprotocol/client": "^2.4.0",

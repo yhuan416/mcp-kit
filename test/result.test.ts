@@ -32,6 +32,17 @@ describe("result envelope", () => {
     expect(packResult(raw)).toBe(raw);
   });
 
+  it("returns a serialization error frame for circular values", () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const result = packResult({ ok: true, response: circular }, 1) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("SERIALIZATION_ERROR");
+  });
+
   it("normalizes ToolCallError with assertion failures", () => {
     const error = new ToolCallError("ASSERTION_FAILED", "mismatch", {
       retryable: false,

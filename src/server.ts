@@ -16,20 +16,23 @@ export interface BuildServerOptions extends RegisterToolsOptions {
   version: string;
   tools: ToolDefinition<any>[];
   capabilities?: ServerCapabilities;
+  /** v2 list/read cache hints, e.g. `{ "tools/list": { ttlMs: 30_000, cacheScope: "public" } }`. */
+  cacheHints?: McpServerOptions["cacheHints"];
 }
 
 /** Assemble an MCP server with the kit's tool registration rules. */
 export function buildServer(options: BuildServerOptions): McpServer {
-  const { name, version, tools, capabilities, ...registerOptions } = options;
+  const { name, version, tools, capabilities, cacheHints, ...registerOptions } = options;
   const serverOptions: McpServerOptions = {
     capabilities: capabilities ?? { tools: {} },
+    ...(cacheHints ? { cacheHints } : {}),
   };
   const server = new McpServer({ name, version }, serverOptions);
   registerTools(server, tools, registerOptions);
   return server;
 }
 
-export interface RunStdioOptions extends RegisterToolsOptions {
+export interface RunStdioOptions {
   name?: string;
   logger?: Logger;
   onShutdown?: () => Promise<void> | void;
@@ -37,6 +40,8 @@ export interface RunStdioOptions extends RegisterToolsOptions {
   legacy?: ServeStdioOptions["legacy"];
   /** Set false when embedding or testing. Defaults to true. */
   handleSignals?: boolean;
+  /** Log and clean up on uncaughtException/unhandledRejection. Defaults to true. */
+  handleProcessErrors?: boolean;
 }
 
 export interface StdioHandle {
@@ -82,9 +87,28 @@ export function runStdio(
       .finally(() => process.exit(0));
   };
 
+  const onUncaught = (error: unknown) => {
+    logger.error("uncaughtException", {
+      error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+    });
+    void close()
+      .catch(() => undefined)
+      .finally(() => process.exit(1));
+  };
+
+  const onUnhandled = (error: unknown) => {
+    logger.error("unhandledRejection", {
+      error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+    });
+  };
+
   if (options.handleSignals !== false) {
     process.on("SIGINT", onSignal);
     process.on("SIGTERM", onSignal);
+  }
+  if (options.handleProcessErrors !== false) {
+    process.on("uncaughtException", onUncaught);
+    process.on("unhandledRejection", onUnhandled);
   }
 
   logger.info("MCP server started", { transport: "stdio", name });
@@ -94,6 +118,10 @@ export function runStdio(
       if (options.handleSignals !== false) {
         process.off("SIGINT", onSignal);
         process.off("SIGTERM", onSignal);
+      }
+      if (options.handleProcessErrors !== false) {
+        process.off("uncaughtException", onUncaught);
+        process.off("unhandledRejection", onUnhandled);
       }
       await close();
     },

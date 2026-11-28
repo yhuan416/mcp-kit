@@ -4,31 +4,41 @@
 
 ## Endpoints
 
-| Path | Method | Auth | Purpose |
-| --- | --- | --- | --- |
-| `/mcp` | POST/GET/DELETE | Bearer | MCP Streamable HTTP |
-| `/health` | GET/HEAD | none | Liveness; cheap, no dependency checks |
-| `/ready` | GET/HEAD | none | Optional readiness; `503` when not ready |
-| `/info` | GET/HEAD | none | `info/1` JSON or HTML |
-| `/files/<id>` | GET/HEAD | Bearer | Opaque file download, supports Range |
-| `/static/<path>` | GET/HEAD | configurable | Optional static directory |
-| `/api/*` | app-defined | Bearer | Optional app API |
-| `/` | GET/HEAD | none | Optional static web UI |
+| Path             | Method          | Auth         | Purpose                                  |
+| ---------------- | --------------- | ------------ | ---------------------------------------- |
+| `/mcp`           | POST/GET/DELETE | Bearer       | MCP Streamable HTTP                      |
+| `/health`        | GET/HEAD        | none         | Liveness; cheap, no dependency checks    |
+| `/ready`         | GET/HEAD        | none         | Optional readiness; `503` when not ready |
+| `/info`          | GET/HEAD        | none         | `info/1` JSON or HTML                    |
+| `/files/<id>`    | GET/HEAD        | Bearer       | Opaque file download, supports Range     |
+| `/static/<path>` | GET/HEAD        | configurable | Optional static directory                |
+| `/api/*`         | app-defined     | Bearer       | Optional app API                         |
+| `/`              | GET/HEAD        | none         | Optional static web UI                   |
 
 `/health`, `/ready`, and `/info` must never include secrets.
 
 ## Authentication
 
 ```ts
+import { readSecret } from "@yhuan416/mcp-kit/env";
+
+const token = readSecret("MY_SERVICE_HTTP_TOKEN");
+if (!token) throw new Error("MY_SERVICE_HTTP_TOKEN is required");
+
 await runHttp({
   createServer,
-  auth: { token: process.env.MY_SERVICE_HTTP_TOKEN!, clientId: "local" },
+  auth: { token, clientId: "local" },
 });
 ```
 
 - Token is compared in constant time.
+- A missing/blank token is a startup error unless `allowAnonymous: true` is set
+  explicitly.
 - `auth.token` may be replaced by `auth: (req) => AuthInfo | false` for custom
-  verification.
+  verification. The callback must return an `AuthInfo` object or `false`; a
+  boolean `true` is rejected.
+- `authorize: (req) => boolean` is kept as a compatibility alias; `true` maps
+  to an anonymous `AuthInfo`. Prefer `auth` for new code.
 - Validated `AuthInfo` is attached to the request and appears in
   `ctx.auth` / `ctx.principal`.
 - **Loopback binds may run without auth. Non-loopback binds require auth unless
@@ -60,24 +70,26 @@ MY_SERVICE_HTTP_ALLOWED_ORIGINS=https://app.example.com
 ```
 
 Requests with a disallowed Host/Origin receive `403`. Requests without an
-`Origin` header pass (non-browser MCP clients usually omit it).
+`Origin` header pass (non-browser MCP clients usually omit it). If only one of
+`allowedHosts` / `allowedOrigins` is configured, the other is enforced from the
+same hostnames; an Origin with a mismatched hostname is rejected.
 
 ## Status codes
 
-| Status | Meaning |
-| --- | --- |
-| `200` | Success |
-| `206` | Partial content (Range) |
-| `400` | Bad request/path |
-| `401` | Missing or invalid token |
-| `403` | Host/Origin rejected |
-| `404` | Unknown path or file |
-| `405` | Method not allowed |
-| `413` | Request body too large |
-| `415` | Unsupported content type |
-| `416` | Invalid Range |
-| `500` | Unexpected server error |
-| `503` | Readiness check failed |
+| Status | Meaning                  |
+| ------ | ------------------------ |
+| `200`  | Success                  |
+| `206`  | Partial content (Range)  |
+| `400`  | Bad request/path         |
+| `401`  | Missing or invalid token |
+| `403`  | Host/Origin rejected     |
+| `404`  | Unknown path or file     |
+| `405`  | Method not allowed       |
+| `413`  | Request body too large   |
+| `415`  | Unsupported content type |
+| `416`  | Invalid Range            |
+| `500`  | Unexpected server error  |
+| `503`  | Readiness check failed   |
 
 MCP routes use JSON-RPC error bodies. Non-MCP routes use:
 
