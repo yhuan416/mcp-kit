@@ -54,6 +54,16 @@ describe("conformance checks", () => {
     );
   });
 
+  it("finds secret keys nested in info sections", () => {
+    const info = buildServiceInfo({
+      service: "demo",
+      version: "1",
+      deployment: { runtime: "node", nested: { token: "secret" } },
+    });
+    const issues = checkServiceInfo(info);
+    expect(issues.map((issue) => issue.code)).toContain("INFO_SECRET_KEY");
+  });
+
   it("throws on error-level issues", () => {
     expect(() => assertConformant([{ level: "error", code: "X", message: "bad" }])).toThrow();
   });

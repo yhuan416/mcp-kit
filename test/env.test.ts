@@ -89,6 +89,14 @@ describe("buildHttpAllowlist", () => {
     expect(allow.allowedOrigins).toContain("http://127.0.0.1:8787");
   });
 
+  it("brackets bare IPv6 loopback hosts", () => {
+    const allow = buildHttpAllowlist({ host: "::1", port: 8787 });
+    expect(allow.allowedHosts).toContain("[::1]:8787");
+    expect(allow.allowedHosts).not.toContain("::1:8787");
+    expect(allow.allowedOrigins).toContain("http://[::1]:8787");
+    expect(allow.allowedOrigins).not.toContain("http://::1:8787");
+  });
+
   it("does not default for port 0", () => {
     expect(buildHttpAllowlist({ host: "127.0.0.1", port: 0 })).toEqual({});
   });

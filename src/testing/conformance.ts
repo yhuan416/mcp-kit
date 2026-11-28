@@ -82,15 +82,19 @@ function checkSecretKeys(
   section: Record<string, unknown> | undefined,
   path: string,
   issues: ConformanceIssue[],
+  depth = 0,
 ): void {
-  if (!section) return;
-  for (const key of Object.keys(section)) {
+  if (!section || depth > 5) return;
+  for (const [key, value] of Object.entries(section)) {
     if (SECRET_KEY.test(key)) {
       issues.push({
         level: "error",
         code: "INFO_SECRET_KEY",
         message: `${path}.${key}: /info must not expose secret fields`,
       });
+    }
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      checkSecretKeys(value as Record<string, unknown>, `${path}.${key}`, issues, depth + 1);
     }
   }
 }

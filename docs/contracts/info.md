@@ -29,7 +29,9 @@ The same data is used by:
 ```
 
 `contract` is required and currently `"info/1"`. Add fields freely; do not
-rename or change the meaning of the core fields.
+rename or change the meaning of the core fields. The kit re-applies
+`contract`, `service`, and `version` after `extra`/`dynamic`, so those three
+cannot be overridden by service data.
 
 ## Sections
 

@@ -12,12 +12,13 @@ export interface LoggerOptions {
 }
 
 function format(level: Level, message: string, record: Record<string, unknown>): string {
-  return JSON.stringify({
-    time: new Date().toISOString(),
-    level,
-    ...record,
-    msg: message,
-  });
+  const time = new Date().toISOString();
+  try {
+    return JSON.stringify({ time, level, ...record, msg: message });
+  } catch {
+    // Logging must never throw because a field is circular or a BigInt.
+    return JSON.stringify({ time, level, msg: message, logError: "unserializable fields" });
+  }
 }
 
 /** Structured logger. Always writes to stderr unless a sink is supplied. */
@@ -31,7 +32,11 @@ export function createLogger(options: LoggerOptions = {}): Logger {
 
   const emit = (level: Level, message: string, fields?: Record<string, unknown>) => {
     if (LEVELS[level] < min) return;
-    sink(format(level, message, { ...base, ...(fields ?? {}) }));
+    try {
+      sink(format(level, message, { ...base, ...(fields ?? {}) }));
+    } catch {
+      // A broken log sink must not take the server down.
+    }
   };
 
   const logger: Logger = {

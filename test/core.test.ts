@@ -68,6 +68,43 @@ describe("core tool contract", () => {
     expect(result).toMatchObject({ ok: true, response: { value: "x" } });
   });
 
+  it("registers tools in codepoint order and rejects duplicates", async () => {
+    const zTool = defineTool({
+      name: "z_tool",
+      description: "z",
+      inputSchema: z.object({}),
+      handler: async () => ok({}),
+    });
+    const aTool = defineTool({
+      name: "a_tool",
+      description: "a",
+      inputSchema: z.object({}),
+      handler: async () => ok({}),
+    });
+    const upperTool = defineTool({
+      name: "M_tool",
+      description: "M",
+      inputSchema: z.object({}),
+      handler: async () => ok({}),
+    });
+    const server = buildServer({ name: "order", version: "0", tools: [zTool, aTool, upperTool] });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client({ name: "order-client", version: "0" }, { capabilities: {} });
+    await client.connect(clientTransport);
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
+      "M_tool",
+      "a_tool",
+      "z_tool",
+    ]);
+    await client.close();
+    await server.close();
+
+    expect(() => buildServer({ name: "dup", version: "0", tools: [aTool, aTool] })).toThrow(
+      /duplicate tool name/,
+    );
+  });
+
   it("uses INVALID_ARGUMENT for direct invokeTool validation", async () => {
     await expect(invokeTool(hidden, {}, ctx)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
   });

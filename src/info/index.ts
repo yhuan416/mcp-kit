@@ -53,10 +53,12 @@ function readChangelog(path: string | undefined, lines: number): string | undefi
 
 /** Build the stable `info/1` payload. Pure apart from the optional changelog file. */
 export function buildServiceInfo(options: BuildServiceInfoOptions): ServiceInfo {
+  const service = options.service || "mcp";
+  const version = options.version || "unknown";
   const info: ServiceInfo = {
     contract: INFO_CONTRACT,
-    service: options.service || "mcp",
-    version: options.version || "unknown",
+    service,
+    version,
   };
 
   if (options.summary) info.summary = options.summary;
@@ -87,6 +89,11 @@ export function buildServiceInfo(options: BuildServiceInfoOptions): ServiceInfo 
 
   if (options.extra) Object.assign(info, options.extra);
   if (options.dynamic) Object.assign(info, options.dynamic());
+
+  // These fields define the contract and are not overridable by extra/dynamic.
+  info.contract = INFO_CONTRACT;
+  info.service = service;
+  info.version = version;
 
   return info;
 }
@@ -158,8 +165,21 @@ export function createInfoEndpoint(options: CreateInfoEndpointOptions): InfoEndp
       typeof options.deployment === "function" ? options.deployment() : options.deployment;
 
     return buildServiceInfo({
-      ...options,
+      service: options.service,
+      version: options.version,
+      summary: options.summary,
+      build: options.build,
+      git: options.git,
       deployment: { ...dynamicDeployment, ...(explicitDeployment ?? {}) },
+      storage: options.storage,
+      limits: options.limits,
+      endpoints: options.endpoints,
+      integration: options.integration,
+      labels: options.labels,
+      changelogPath: options.changelogPath,
+      changelogLines: options.changelogLines,
+      extra: options.extra,
+      dynamic: options.dynamic,
     });
   };
 

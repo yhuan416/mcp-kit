@@ -151,7 +151,13 @@ function formatValue(key: string, value: unknown): string {
     if (key === "baudMax") return `${value.toLocaleString("en-US")} baud`;
     return String(value);
   }
-  if (typeof value === "object") return JSON.stringify(value);
+  if (typeof value === "object") {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return "[unserializable]";
+    }
+  }
   return String(value);
 }
 
@@ -173,7 +179,7 @@ function renderSection(
   section: InfoSection | undefined,
   labels?: Record<string, string>,
 ): string {
-  if (!section) return "";
+  if (!section || typeof section !== "object" || Array.isArray(section)) return "";
   const rows = renderRows(section, labels);
   if (!rows) return "";
   return `<section><h2>${escapeHtml(title)}</h2><table>${rows}</table></section>`;
@@ -186,8 +192,12 @@ function renderEndpoints(
   if (!endpoints) return "";
   const rows: string[] = [];
   for (const [name, value] of Object.entries(endpoints)) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      if (typeof value !== "string") continue;
+    }
     const spec: InfoEndpointSpec =
       typeof value === "string" ? { path: value } : (value as InfoEndpointSpec);
+    if (!spec || typeof spec !== "object") continue;
     if (isSkippable(spec.path) && isSkippable(spec.desc)) continue;
     rows.push(
       `<tr><th>${escapeHtml(name)}</th><td><code>${escapeHtml(spec.path ?? "")}</code>` +

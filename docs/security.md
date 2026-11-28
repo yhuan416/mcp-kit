@@ -7,6 +7,8 @@ leaves to the service.
 
 - HTTP binds `127.0.0.1` unless configured otherwise.
 - Non-loopback binds require auth unless `allowAnonymous: true` is explicit.
+- With a token configured, `allowAnonymous: true` also admits requests without a
+  valid token; only use it for public endpoints.
 - Tokens are compared in constant time.
 - `/health`, `/ready`, and `/info` are unauthenticated and must not contain
   secrets.
