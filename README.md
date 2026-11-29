@@ -107,6 +107,7 @@ await runHttp({
 
 ## Contracts
 
+- [Design overview](docs/design.md)
 - [Tool contract](docs/contracts/tools.md)
 - [Result and error contract](docs/contracts/result.md)
 - [Service info contract (`info/1`)](docs/contracts/info.md)

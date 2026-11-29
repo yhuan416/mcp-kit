@@ -145,13 +145,12 @@ export function createInfoEndpoint(options: CreateInfoEndpointOptions): InfoEndp
   const startedAt = options.startedAt ?? Date.now();
 
   const build = (source?: HeaderSource): ServiceInfo => {
-    const publicUrl =
-      resolvePublicUrl({
-        publicUrl: options.publicUrl,
-        envUrl: options.publicUrlEnv ? process.env[options.publicUrlEnv] : undefined,
-        req: source,
-        fallback: options.fallbackPublicUrl,
-      }) ?? options.fallbackPublicUrl;
+    const publicUrl = resolvePublicUrl({
+      publicUrl: options.publicUrl,
+      envUrl: options.publicUrlEnv ? process.env[options.publicUrlEnv] : undefined,
+      req: source,
+      fallback: options.fallbackPublicUrl,
+    });
 
     const dynamicDeployment: InfoSection = {
       runtime: `node ${process.version}`,
@@ -196,7 +195,7 @@ export function createInfoEndpoint(options: CreateInfoEndpointOptions): InfoEndp
         idempotentHint: true,
         openWorldHint: false,
       },
-      handler: async () => ({ ok: true, response: build() }),
+      handler: async (_args, ctx) => ({ ok: true, response: build(ctx.http) }),
     });
 
   return {
@@ -221,7 +220,23 @@ export function createInfoEndpoint(options: CreateInfoEndpointOptions): InfoEndp
         return;
       }
 
-      const body = JSON.stringify(info);
+      let body: string;
+      try {
+        body = JSON.stringify(info);
+      } catch {
+        const errorBody = JSON.stringify({
+          ok: false,
+          error: { code: "SERIALIZATION_ERROR", message: "response is not serializable" },
+        });
+        res.writeHead(500, {
+          vary: "Accept",
+          "cache-control": "no-store",
+          "content-type": "application/json; charset=utf-8",
+          "content-length": Buffer.byteLength(errorBody),
+        });
+        res.end(req.method === "HEAD" ? undefined : errorBody);
+        return;
+      }
       res.writeHead(200, {
         vary: "Accept",
         "cache-control": "no-store",

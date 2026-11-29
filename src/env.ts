@@ -28,7 +28,7 @@ export function readSecret(name: string, options: EnvOptions = {}): string | und
   const env = options.env ?? process.env;
 
   const direct = env[name];
-  if (typeof direct === "string" && direct.length > 0) return direct;
+  if (typeof direct === "string" && direct.trim().length > 0) return direct;
 
   const fileVar = `${name}_FILE`;
   const file = env[fileVar];
@@ -69,8 +69,9 @@ export function envInt(name: string, options: IntOptions = {}): number | undefin
 export function envBool(name: string, options: BoolOptions = {}): boolean | undefined {
   const env = options.env ?? process.env;
   const raw = env[name];
-  if (raw === undefined || raw === "") return options.fallback;
-  const value = raw.trim().toLowerCase();
+  const text = raw?.trim();
+  if (text === undefined || text === "") return options.fallback;
+  const value = text.toLowerCase();
   if (["1", "true", "yes", "on"].includes(value)) return true;
   if (["0", "false", "no", "off"].includes(value)) return false;
   throw new Error(`${name} must be a boolean (1/0, true/false, yes/no, on/off)`);

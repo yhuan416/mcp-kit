@@ -159,3 +159,20 @@ assertConformant(checkServiceInfo(info.build()));
 
 5. Smoke-test both stdio and HTTP, including an unauthenticated `/health` and
    `/info`, and a 401 on `/mcp`.
+
+## 0.2.0 → 0.2.1
+
+Behavior differences in this patch release (no API renames):
+
+- **`resolveInside` resolves symlinks with `realpath`.** Both the root and the
+  candidate path are canonicalized; a symlinked entry inside the root is served
+  as its real path, a symlink whose target escapes the root is rejected, and
+  traversal attempts outside the root stay rejected.
+- **`checkToolDefinitions` is stricter.** `inputSchema` must be a Standard
+  Schema with a `~standard.validate` function (not just a `~standard` key;
+  error `TOOL_SCHEMA_MISSING`), and all four annotation hints — `readOnlyHint`,
+  `destructiveHint`, `idempotentHint`, `openWorldHint` — must be present and
+  boolean; a missing or non-boolean hint is a `warn` (`TOOL_ANNOTATIONS_MISSING`),
+  one issue per hint. Downstream services running conformance checks in CI may
+  see new warnings or errors; add complete `annotations` with all four boolean
+  hints to every tool.

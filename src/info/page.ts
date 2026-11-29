@@ -79,7 +79,7 @@ export function dirStats(
   if (!dir) return null;
   const maxEntries = Math.max(
     1,
-    typeof options === "number" ? Number(options) || 5000 : Number(options.maxEntries) || 5000,
+    typeof options === "number" ? Number(options) || 5000 : Number(options?.maxEntries) || 5000,
   );
   let names: string[];
   try {
@@ -118,23 +118,32 @@ function trimTrailingSlashes(value: string): string {
 }
 
 function normalizeBaseUrl(value: string | undefined): string | undefined {
-  const text = trimTrailingSlashes(String(value ?? "").trim());
+  const text = String(value ?? "").trim();
   if (!text) return undefined;
+  let url: URL;
   try {
-    const url = new URL(text);
-    if (url.protocol === "http:" || url.protocol === "https:") return text;
+    url = new URL(text);
   } catch {
     // invalid URL
+    return undefined;
   }
-  return undefined;
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+  if (url.username || url.password || url.search || url.hash) return undefined;
+  // Return the normalized form (preserve path, drop trailing slashes).
+  return `${url.origin}${trimTrailingSlashes(url.pathname)}`;
 }
 
 const HOST_HEADER =
-  /^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::\d{1,5})?$/;
+  /^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::([0-9]{1,5}))?$/;
 
 function validHost(value: string | undefined): string | undefined {
   const host = String(value ?? "").trim();
-  return host && HOST_HEADER.test(host) ? host : undefined;
+  if (!host) return undefined;
+  const match = HOST_HEADER.exec(host);
+  if (!match) return undefined;
+  // Port must be a number in the 0-65535 range.
+  if (match[1] !== undefined && Number(match[1]) > 65535) return undefined;
+  return host;
 }
 
 /** Resolve the address shown on /info. Explicit > env > Host header > fallback. */
