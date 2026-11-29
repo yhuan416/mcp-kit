@@ -11,20 +11,24 @@ per-surface contracts live next to it:
 - [Security baseline](security.md)
 - [Migration guide](migration.md)
 
+The contracts are normative. This page explains the shape behind them and
+records why the current trade-offs were chosen, so a future change does not
+have to reverse-engineer them.
+
 ## 1. Purpose
 
 This is **not** another MCP SDK wrapper. The official SDK owns transports,
-protocol negotiation, and tool registration. `mcp-kit` standardizes the parts
-every real deployment ends up rebuilding:
+protocol negotiation, and the actual `registerTool` calls. `mcp-kit` builds the
+conventions on top that every real deployment ends up rebuilding anyway:
 
-| In scope                                                | Out of scope                                       |
-| ------------------------------------------------------- | -------------------------------------------------- |
-| Tool definition, result/error envelope                  | Transports, protocol negotiation (SDK's job)       |
-| `/health`, `/ready`, `/info`                            | Async protocol features (Tasks, Events, webhooks)  |
-| Bearer auth, Host/Origin checks, body limits, downloads | Domain logic, device abstractions                  |
-| Environment and secret conventions                      | UI frameworks, routers, ORMs                       |
-| Deterministic tool order, per-key queues                | Per-tool `cache` (deprecated; use SDK `cacheHints`) |
-| Conformance checks other servers run in CI              | Frameworks that own application routing            |
+| In scope                                                          | Out of scope                                      |
+| ----------------------------------------------------------------- | ------------------------------------------------- |
+| Tool definition, result/error envelope, handler context           | Transports, protocol negotiation (SDK's job)      |
+| `/health`, `/ready`, `/info`                                      | Async protocol features (Tasks, Events, webhooks) |
+| Bearer auth, Host/Origin checks, body limits, downloads           | Domain logic, device abstractions                 |
+| Environment and secret conventions                                | UI frameworks, routers, ORMs                      |
+| Deterministic tool order, per-key queues                          | Per-tool `cache` (deprecated; use SDK `cacheHints`) |
+| Conformance checks other servers run in CI                        | Application routing and CORS policy               |
 
 The deciding question for a new feature: **does every deployment rebuild it?**
 If yes it belongs here; if only one service needs it, it belongs in that
@@ -47,108 +51,176 @@ service (e.g. serial-hub-mcp)
 @modelcontextprotocol/server 2.x + zod 4 (peer dependencies)
 ```
 
-- Six subpath exports, split by responsibility, no import cycles between them.
+- `package.json` defines six `exports` keys: the root `.` plus five subpaths
+  (`/http`, `/info`, `/env`, `/testing`, `/conformance`). The root re-exports
+  `env`, so `readSecret` is reachable from either entry.
 - `@modelcontextprotocol/node` and `@modelcontextprotocol/client` are **optional
-  peers**: a stdio-only server does not install the HTTP surface.
+  peers**: a stdio-only server does not install the HTTP surface, and a server
+  without tests does not install the client.
 
 ## 3. Core abstractions
 
 ```
-defineTool({ name, description, inputSchema, outputSchema?, annotations, hidden?, handler })
+defineTool({ name, description, inputSchema, outputSchema?, annotations?, hidden?, handler })
         |
-        +-- registerTools(tools, { queue, key, principal })   sort by name, reject duplicate visible names
+        +-- registerTools(tools, { queue?, key?, principal?, logger? })
+        |      skips hidden tools, sorts visible ones by name, rejects duplicate visible names
         |
         +-- buildServer({ name, version, tools, cacheHints? })
                 |
-runStdio(...) / runHttp(...) / invokeTool(tool, args, ctx)   same handler, three entry points
+runStdio(...) / runHttp(...) / invokeTool(tool, args, ctx, { queue?, key? })
 ```
 
-- **One envelope everywhere.** `ok(response)`, `fail(code, message, opts)`, or
-  `throw new ToolCallError(...)` all produce the result contract. `durationMs`
-  is added by the kit.
-- **Additive handler context.** `ctx` started as `(args) => ...` and grew fields
-  over time; existing handlers keep working. See the tool contract for the full
-  list.
-- **`hidden: true`** keeps a tool callable through `invokeTool` (HTTP API, web
-  UI, tests) without exposing it to agents. Use it for operations that are too
-  dangerous or too low-level for a model.
-- **Queues are explicit.** `serialQueue()` is one lane, `keyedSerialQueue()` is
-  one lane per key. Keys must include `ctx.principal` when the server serves
-  more than one user; otherwise tenants share a lane.
-- **Determinism.** Tools are sorted before registration and duplicate visible
-  names are rejected, so `tools/list` is reproducible and order never matters.
+**Handler contract.** A handler returns the result envelope (`ok(...)` or
+`fail(...)`) or throws `ToolCallError`. `annotations` is optional at the type
+level, but conformance warns unless all four hints are present and boolean.
+
+**Envelope packing.** The envelope is produced by the handler; the kit does not
+rewrite successful payloads. On the MCP path `packResult` adds `durationMs`,
+converts thrown errors into an `INTERNAL` envelope (or a `SERIALIZATION_ERROR`
+frame if the payload cannot be serialized), marks `isError`, and attaches
+`structuredContent` when a declared `outputSchema` matches a plain-object
+response. Two documented exceptions: raw MCP results (for example
+multi-round-trip `input_required`) pass through untouched, and the SDK validates
+`inputSchema` before the kit runs, so schema failures surface as
+`isError: true` without `ok`.
+
+`invokeTool` is the direct-call surface (HTTP API, web UI, tests). It runs the
+same parse + queue + handler path but returns the handler's value as-is and lets
+`ToolCallError` reject, so callers can branch on validation errors instead of
+parsing an envelope.
+
+**Handler context.** `ctx` only ever grows: `transport`, `requestId`, `auth`,
+`principal`, `protocolVersion`, `clientCapabilities`, `clientInfo`, `signal`,
+`logger`, `trace`, `http` (`method`, `path`, `headers`). Handlers written as
+`(args) => ...` keep working. `principal` defaults to `auth.clientId` when an
+auth callback supplies one.
+
+**`hidden: true`** keeps a tool callable through `invokeTool` while excluding it
+from `tools/list`; the kit never routes hidden tools on its own, the
+application's `apiHandler` decides which ones to expose.
+
+**Queues are explicit.** `serialQueue()` is one lane that ignores the key;
+`keyedSerialQueue()` runs different keys concurrently and serializes the same
+key (a missing or empty key shares a `__global__` lane). A failing task rejects
+for its caller but does not block the lane. Keys must include `ctx.principal`
+when the server serves more than one user, otherwise tenants share a lane; the
+kit states that rule but does not enforce it.
+
+**Determinism.** Visible tools are sorted with plain code-unit comparison
+(`a.name < b.name`) before registration, and duplicate visible names throw, so
+`tools/list` is reproducible. Hidden tools take no part in either step.
 
 ## 4. HTTP surface
 
 ```
-request -> body limit -> Host allowlist -> Origin allowlist -> auth (/mcp, /api/*)
-         |- /mcp        Streamable HTTP
-         |- /health     liveness        GET/HEAD, no auth, no secrets
-         |- /ready      readiness       GET/HEAD, may be 503
-         |- /info       JSON or HTML    Accept or ?format=
-         |- /files/<id> resolver downloads, Range/416, nosniff
-         |- /api/*      app API, same auth as /mcp
-         |- /           optional static UI (webDir + vendor)
+request -> URL parse -> Host allowlist -> Origin allowlist -> route
+        -> per-route auth (where the route has one)
+        -> for /mcp only: SDK body limit
+        -> handler
 ```
+
+| Route          | Present when            | Auth                          | Notes                                              |
+| -------------- | ----------------------- | ----------------------------- | -------------------------------------------------- |
+| `/mcp`         | always                  | required                      | exact path match, `path ?? "/mcp"`, Streamable HTTP |
+| `/health`      | unless disabled         | none                          | `healthPath ?? "/health"`, `""` disables it        |
+| `/ready`       | `ready` option set      | none                          | 200/503, HEAD safe                                 |
+| `/info`        | `info` option set       | none                          | JSON or HTML via `Accept` / `?format=`             |
+| `/files/<id>`  | `files` option set      | required unless `files.auth === false` | resolver-based, Range/416, nosniff        |
+| `/static`      | `static` option set     | only if `static.auth`         | `resolveInside`, extension allowlist               |
+| `/`            | `webDir` option set     | none                          | optional UI, `no-cache`                            |
+| `/api/*`       | `apiHandler` set        | required                      | `/api` without a slash does not match              |
 
 Design choices worth keeping:
 
-1. **Errors are always machine-readable.** Auth failures, 403s, 404s and 405s
-   return `{ ok: false, error: { code, message } }`; JSON-RPC routes return
-   `{ jsonrpc, error, id }`. No HTML error pages.
-2. **Ops endpoints are public by design.** `/health`, `/ready` and `/info` are
-   never authenticated, so they must never carry secrets. Everything that can
-   leak data lives behind auth.
-3. **Response headers are part of the contract.** `cache-control: no-store`,
-   `content-length`, `vary: accept`, `x-content-type-options: nosniff`, and
-   `allow` on 405.
-4. **Download failure semantics are explicit.** The response head is written
-   before piping, so a read failure can only destroy the response; there is no
-   "upgrade to 500" path. A client disconnect stops reading the file.
-5. **Listen-time errors are not swallowed.** The temporary `error` listener
+1. **Every error is machine-readable.** Kit routes answer
+   `{ ok: false, error: { code, message } }`; JSON-RPC routes answer
+   `{ jsonrpc, error, id }`; SDK-level failures (bad `Accept`, oversized body,
+   invalid arguments) use its own JSON-RPC or `isError` shapes. No HTML error
+   pages. Host, Origin and method guards answer `ok: false` even on `/mcp`,
+   because they run before routing.
+2. **Ops endpoints are public by design.** `/health`, `/ready` and `/info` never
+   authenticate, so they must never carry secrets. That is an application duty:
+   the kit passes these payloads through and only provides
+   `checkServiceInfo`/conformance for catching leaked key names.
+3. **Response headers are per route, not global.** JSON bodies carry
+   `cache-control: no-store` and `content-length`; `/info` adds
+   `vary: accept`; downloads carry `content-length` and
+   `x-content-type-options: nosniff` (plus `cache-control` when configured);
+   405 responses carry `allow`.
+4. **Body limits belong to the SDK.** Only `/mcp` is size-limited (default 4 MiB,
+   answer `413`). `/api/*`, `/files` and static routes are the application's
+   responsibility.
+5. **Download failure semantics are explicit.** The response head is written
+   before piping, so a read failure can only destroy the stream and the
+   response. There is no "upgrade to 500" path, and a client disconnect stops
+   reading the file.
+6. **Listen-time errors are not swallowed.** The temporary `error` listener
    exists only for the `listen()` phase and is removed on success.
 
 ## 5. Self-description (`info/1`)
 
-- Five sections plus an optional changelog: `deployment` (runtime, platform,
-  transport, publicUrl, listen, startedAt, uptime, auth), `storage`, `limits`,
-  `endpoints`, `integration` (hint + snippets).
+- Five sections plus an optional changelog: `deployment`, `storage`, `limits`,
+  `endpoints`, `integration` (hint + snippets); `changelog` /
+  `changelog_path` are optional top-level fields.
+- `createInfoEndpoint` fills `deployment.runtime`, `platform`, `startedAt`,
+  `uptimeSeconds` and `publicUrl`. Fields such as `transport`, `listen`, `auth`
+  and `image` are application-supplied, and `contract`, `service`, `version` are
+  enforced last.
 - Values are raw numbers with unit suffixes (`*Bytes`, `*Ms`, `*Seconds`,
-  `*Days`). The renderer formats; the JSON stays machine-precise.
+  `*Days`, plus the `baudMax` special case). The renderer formats; the JSON stays
+  machine-precise.
 - `publicUrl` precedence: explicit `publicUrl` -> `publicUrlEnv` -> request
-  `Host` (+ `X-Forwarded-Proto`) -> `fallbackPublicUrl`. **Every source goes
-  through the same validation** (http/https only, no credentials, no query, no
-  fragment, Host port 0-65535). An invalid value is treated as unconfigured and
-  skipped, never emitted raw.
-- One object, two outlets: `GET /info` and the `service_info` tool call the same
-  `build(source)`, so the address an agent sees matches the page an operator
-  opens.
+  `Host` (+ `X-Forwarded-Proto`) -> `fallbackPublicUrl`. All four apply the same
+  acceptance rules (http/https only, no credentials, no query, no fragment, Host
+  port 0-65535), and an invalid value is skipped in favor of the next source.
+  The three configured sources share `normalizeBaseUrl`; the Host source is
+  validated by the Host header pattern instead, so its output is not
+  byte-identical (default ports, trailing dots).
+- One object, two outlets: with `createInfoEndpoint`, `GET /info` and the
+  `service_info` tool call the same `build(source)`, so the address an agent sees
+  matches the page an operator opens. The standalone `createServiceInfoTool`
+  helper does not resolve a request-derived `publicUrl`.
 
 ## 6. Security model
 
-| Rule                                | Mechanism                                                                 |
-| ----------------------------------- | ------------------------------------------------------------------------- |
-| Loopback by default                 | `runHttp` binds `127.0.0.1` unless configured                             |
-| Non-loopback requires auth          | Guard accepts a non-empty token, an auth function, or explicit `allowAnonymous: true` |
-| Anonymous is not a downgrade        | Only requests **without** an `Authorization` header are anonymous; empty/invalid tokens still get 401 |
-| Anonymous identity is fixed         | `clientId: "anonymous"`, `scopes: []`; configured client id/scopes are never inherited |
-| Constant-time comparison             | `safeEqual`                                                               |
-| Secrets only from the environment   | `readSecret` supports `NAME_FILE`; a missing or empty file is an error   |
-| Host/Origin                         | Hostname matching, ports ignored; configuring one side derives the other |
-| Path traversal                      | `resolveInside` uses `realpath`, so symlinks cannot escape the root      |
+| Rule                              | Mechanism                                                                 |
+| --------------------------------- | ------------------------------------------------------------------------- |
+| Loopback by default               | `runHttp` binds `127.0.0.1` unless configured                             |
+| Non-loopback requires auth        | Guard accepts a non-empty token, an auth function (or legacy `authorize`), or an explicit `allowAnonymous: true` (top-level or `auth.allowAnonymous`); an empty `auth: {}` is rejected |
+| Anonymous is not a downgrade      | Anonymous is granted only when the `Authorization` header is absent; an empty, malformed or wrong token is still 401 |
+| Anonymous identity is fixed       | `clientId: "anonymous"`, `scopes: []`, empty token; configured client id/scopes are never inherited |
+| Constant-time comparison          | `safeEqual` uses `timingSafeEqual` on UTF-8 bytes (with a length pre-check) |
+| Secrets only from the environment | `readSecret` supports `NAME_FILE`; `NAME` wins, a blank `NAME` falls through to the file, a missing or empty file is an error |
+| Host/Origin                       | Host matching ignores ports and case; when `allowedOrigins` is set explicitly the `Origin` string must match an entry exactly (scheme, host, port) |
+| Path traversal                    | `resolveInside` canonicalizes with `realpath`; unresolvable paths fall back to a lexical check and are still `stat`-ed before serving |
+
+Notes that the table cannot express:
+
+- `isLoopback` recognizes exactly `127.0.0.1`, `localhost`, `::1` and `[::1]`.
+  `LOCALHOST`, `127.0.0.2` and `0.0.0.0` are non-loopback.
+- Loopback binds run without auth unless the service configures it.
+- `/files` does not use `resolveInside`: the resolver owns the id-to-path
+  mapping, so it must not be reachable from user input.
+- `resolveInside` resolves existing symlinks, but the check and the later
+  `stat`/read are not atomic; it prevents accidental escapes, not a
+  hostile-filesystem race.
 
 ## 7. Testing strategy
 
-Three layers, all in `vitest`:
+Three conceptual layers (one flat `test/` directory, nine files):
 
-| Layer         | Examples                                                                 | Purpose                              |
-| ------------- | ------------------------------------------------------------------------ | ------------------------------------ |
-| Unit          | env blank/file fallbacks, queue does not forward previous results, result serialization, conformance rules | Lock pure-function behavior          |
-| Contract      | anonymous vs wrong token, `allowedHosts` + `Origin` combinations, `/info` negotiation, HEAD headers, 416 | Docs and implementation agree        |
-| End-to-end    | real HTTP server + `fetch` + client abort, `MCPClient` over stdio        | Lifecycle, streams, real networking  |
+| Layer      | Examples                                                                 | Purpose                             |
+| ---------- | ------------------------------------------------------------------------ | ----------------------------------- |
+| Unit       | env blank/file fallbacks, queue does not forward previous results, result serialization, conformance rules | Lock pure-function behavior         |
+| Contract   | anonymous vs wrong token, `allowedHosts` + `Origin` combinations, `/info` negotiation, HEAD headers, 416 | Docs and implementation agree       |
+| End-to-end | real HTTP server + `fetch` + client abort; core tests drive the SDK client over `InMemoryTransport` | Lifecycle, streams, real networking |
 
 Rule for new tests: every fix ships with at least one **negative** case that
 would have failed before the fix. Happy paths alone do not count.
+
+`MCPClient` (stdio) ships as a helper for downstream services but is not yet
+covered end-to-end here.
 
 ## 8. Decision log (0.2.1 hardening)
 
@@ -167,17 +239,22 @@ would have failed before the fix. Happy paths alone do not count.
 
 New services and future changes should be checked against these:
 
-1. A tool always returns an envelope, never a bare object; thrown errors are
-   packed into the envelope.
+1. Over MCP, a tool call yields an envelope; the documented exceptions are SDK
+   schema failures and raw MCP results.
 2. `tools/list` is stable and has no duplicate names.
-3. `/health`, `/ready` and `/info` need no token and contain no secrets.
-4. Every non-loopback bind can answer "why is this reachable?".
+3. `/health`, `/ready` and `/info` need no token; keeping secrets out of them is
+   the service's duty, checked by conformance.
+4. Every non-loopback bind has an explicit auth story, because the guard refuses
+   anything else.
 5. `/info`'s `publicUrl`, when present, is a valid base URL and matches
-   `service_info`.
+   `service_info` (for `createInfoEndpoint`).
 6. A failed download never hangs a connection; a client disconnect stops
    reading.
-7. Invalid environment values fail at startup instead of running degraded.
-8. The same handler behaves identically over MCP, the HTTP API, and tests.
+7. Environment values read through the kit helpers fail at startup instead of
+   running degraded.
+8. The same handler runs on all three paths; only the packaging differs (MCP
+   packs the envelope and adds `durationMs`, `invokeTool` returns or throws
+   as-is).
 
 ## 10. Evolution
 
