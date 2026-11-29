@@ -55,13 +55,19 @@ function pipeFile(
   res: import("node:http").ServerResponse,
   stream: ReturnType<typeof createReadStream>,
 ): void {
+  // The response head is written before piping begins, so a read failure can
+  // no longer produce a clean 500. On stream error the semantic is "only
+  // destroy": terminate the stream and the response. The client observes a
+  // truncated response or a closed connection instead of a hanging request,
+  // and no `error` event escapes the pipe.
   stream.on("error", () => {
-    if (!res.headersSent) {
-      res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify({ ok: false, error: { code: "READ_ERROR", message: "read failed" } }));
-    } else {
-      res.destroy();
-    }
+    stream.destroy();
+    res.destroy();
+  });
+  // The client went away (or the response closed for any other reason):
+  // stop reading the file.
+  res.on("close", () => {
+    stream.destroy();
   });
   stream.pipe(res);
 }
@@ -118,7 +124,10 @@ export function sendFile(
   if (range) {
     const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
     if (!match || (match[1] === "" && match[2] === "")) {
-      res.writeHead(416, { "content-range": `bytes */${size}` });
+      res.writeHead(416, {
+        "content-range": `bytes */${size}`,
+        "x-content-type-options": "nosniff",
+      });
       res.end();
       return;
     }
@@ -135,7 +144,10 @@ export function sendFile(
     }
 
     if (start < 0 || start >= size || start > end) {
-      res.writeHead(416, { "content-range": `bytes */${size}` });
+      res.writeHead(416, {
+        "content-range": `bytes */${size}`,
+        "x-content-type-options": "nosniff",
+      });
       res.end();
       return;
     }

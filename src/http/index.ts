@@ -88,14 +88,20 @@ const MIB = 1024 * 1024;
 
 function jsonError(res: ServerResponse, status: number, code: string, message: string): void {
   if (!res.headersSent) {
-    res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+    res.writeHead(status, {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+    });
   }
   res.end(JSON.stringify({ ok: false, error: { code, message } }));
 }
 
 function jsonRpcError(res: ServerResponse, status: number, code: number, message: string): void {
   if (!res.headersSent) {
-    res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+    res.writeHead(status, {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+    });
   }
   res.end(JSON.stringify({ jsonrpc: "2.0", error: { code, message }, id: null }));
 }
@@ -304,7 +310,14 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
           value !== false &&
           (typeof value !== "object" || value === null || (value as { ok?: boolean }).ok !== false);
         if (req.method === "HEAD") {
-          const body = JSON.stringify(value === false ? { ok: false } : (value ?? null));
+          let body: string;
+          try {
+            body = JSON.stringify(value === false ? { ok: false } : (value ?? null));
+          } catch {
+            // An unserializable ready payload must not escape to the outer
+            // handler; HEAD sends no body, only Content-Length needs a value.
+            body = "null";
+          }
           res.writeHead(ok ? 200 : 503, {
             "cache-control": "no-store",
             "content-type": "application/json; charset=utf-8",
@@ -585,7 +598,13 @@ export async function runHttp(options: RunHttpOptions): Promise<RunningHttpServe
     typeof options.auth === "function" ||
     typeof options.authorize === "function" ||
     Boolean(authToken);
-  if (!isLoopback(host) && !hasAuth && !options.allowAnonymous) {
+  // Non-loopback binds require real auth; only an explicit `allowAnonymous: true`
+  // (top-level, or nested under `auth` as `BearerAuthConfig` supports) is the
+  // escape hatch. An empty `auth` object still counts as no auth.
+  const allowAnonymous =
+    options.allowAnonymous ??
+    (options.auth && typeof options.auth === "object" ? options.auth.allowAnonymous : undefined);
+  if (!isLoopback(host) && !hasAuth && allowAnonymous !== true) {
     throw new Error(
       `refusing to bind ${host} without auth; set auth.token or explicitly allowAnonymous: true`,
     );
@@ -621,8 +640,14 @@ export async function runHttp(options: RunHttpOptions): Promise<RunningHttpServe
 
   try {
     await new Promise<void>((resolve, reject) => {
-      handle.server.once("error", reject);
-      handle.server.listen(port, host, resolve);
+      const onListenError = (error: unknown) => reject(error);
+      handle.server.once("error", onListenError);
+      handle.server.listen(port, host, () => {
+        // Only the listen phase uses this rejecting handler; later runtime
+        // `error` events on the server must not be swallowed by it.
+        handle.server.removeListener("error", onListenError);
+        resolve();
+      });
     });
   } catch (error) {
     await handle.close();
@@ -653,8 +678,11 @@ export async function runHttp(options: RunHttpOptions): Promise<RunningHttpServe
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
-    await handle.close();
-    await options.onShutdown?.();
+    try {
+      await handle.close();
+    } finally {
+      await options.onShutdown?.();
+    }
   };
 
   const onSignal = () => {

@@ -1,7 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { Writable } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -10,7 +13,12 @@ import { buildServer } from "../src/server.js";
 import { defineTool } from "../src/tool.js";
 import { ok } from "../src/result.js";
 import { createInfoEndpoint } from "../src/info/index.js";
-import { runHttp, type RunHttpOptions, type RunningHttpServer } from "../src/http/index.js";
+import {
+  runHttp,
+  sendFile,
+  type RunHttpOptions,
+  type RunningHttpServer,
+} from "../src/http/index.js";
 
 const echo = defineTool({
   name: "echo",
@@ -436,5 +444,218 @@ describe("HTTP ops endpoints", () => {
       }),
     });
     expect(response.status).toBe(413);
+  });
+});
+
+describe("hardening fixes", () => {
+  it("allows a non-loopback bind with nested auth.allowAnonymous", async () => {
+    const running = await runHttp({
+      createServer: () => buildServer({ name: "kit-http-test", version: "0.1.0", tools: [echo] }),
+      host: "0.0.0.0",
+      port: 0,
+      handleSignals: false,
+      shutdownTimeoutMs: 200,
+      auth: { allowAnonymous: true },
+    });
+    try {
+      expect(running.server.listening).toBe(true);
+      expect(running.port).toBeGreaterThan(0);
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("still rejects an empty auth object on a non-loopback bind", async () => {
+    await expect(
+      runHttp({
+        createServer: () => buildServer({ name: "kit-http-test", version: "0.1.0", tools: [echo] }),
+        host: "0.0.0.0",
+        port: 0,
+        handleSignals: false,
+        auth: {},
+      }),
+    ).rejects.toThrow(/without auth/);
+  });
+
+  it("removes the listen-time error handler after listening", async () => {
+    const running = await runHttp({
+      createServer: () => buildServer({ name: "kit-http-test", version: "0.1.0", tools: [echo] }),
+      host: "127.0.0.1",
+      port: 0,
+      handleSignals: false,
+      shutdownTimeoutMs: 200,
+      auth: { token: "secret" },
+    });
+    try {
+      expect(running.server.listenerCount("error")).toBe(0);
+      const onError = vi.fn();
+      running.server.on("error", onError);
+      running.server.emit("error", new Error("runtime boom"));
+      expect(onError).toHaveBeenCalledTimes(1);
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("returns 416 with X-Content-Type-Options nosniff", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "a.txt"), "ok");
+    const base = await start({ static: { root: dir } });
+    const response = await fetch(`${base}/static/a.txt`, { headers: { range: "bytes=10-20" } });
+    expect(response.status).toBe(416);
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("content-range")).toBe("bytes */2");
+
+    const invalid = await fetch(`${base}/static/a.txt`, { headers: { range: "bytes=-" } });
+    expect(invalid.status).toBe(416);
+    expect(invalid.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
+  it("sends cache-control no-store on jsonError", async () => {
+    const dir = tempDir();
+    const file = join(dir, "dump.bin");
+    writeFileSync(file, "data");
+    const base = await start({ files: { resolve: () => file } });
+    const response = await fetch(`${base}/files/dump.bin`);
+    expect(response.status).toBe(401);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({ ok: false, error: { code: "UNAUTHORIZED" } });
+  });
+
+  it("sends cache-control no-store on jsonRpcError", async () => {
+    const base = await start();
+    const response = await fetch(`${base}/definitely-not-a-route`);
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({ jsonrpc: "2.0", id: null });
+  });
+
+  it("ready HEAD does not let an unserializable payload escape", async () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const base = await start({ ready: circular });
+    const response = await fetch(`${base}/ready`, { method: "HEAD" });
+    expect(response.status).toBe(200);
+    expect(Number(response.headers.get("content-length"))).toBeGreaterThanOrEqual(0);
+  });
+
+  it("destroys the response on a file stream error without hanging", async () => {
+    const dir = tempDir();
+    const file = join(dir, "vanish.txt");
+    writeFileSync(file, "x".repeat(4096));
+
+    const res = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback();
+      },
+    }) as Writable & { writeHead: (...args: unknown[]) => Writable };
+    res.writeHead = () => res;
+    const destroySpy = vi.fn();
+    const originalDestroy = res.destroy.bind(res);
+    res.destroy = ((...args: unknown[]) => {
+      destroySpy(...args);
+      return originalDestroy(...(args as []));
+    }) as typeof res.destroy;
+
+    const req = { headers: {}, method: "GET" } as IncomingMessage;
+
+    sendFile(req, res as unknown as ServerResponse, file);
+    // statSync already ran inside sendFile; remove the file before the async
+    // open inside createReadStream so the read stream fails.
+    rmSync(file, { force: true });
+
+    await new Promise<void>((resolve) => {
+      if (res.destroyed) {
+        resolve();
+        return;
+      }
+      res.once("close", () => resolve());
+      const timer = setTimeout(resolve, 1000);
+      timer.unref?.();
+    });
+
+    expect(destroySpy).toHaveBeenCalled();
+    expect(res.destroyed).toBe(true);
+  });
+
+  it("stops reading when the client aborts", async () => {
+    const dir = tempDir();
+    const file = join(dir, "big.bin");
+    writeFileSync(file, Buffer.alloc(4 * 1024 * 1024, 1));
+
+    let sawServerClose = false;
+    let notifyServerClose!: () => void;
+    const serverClosed = new Promise<void>((resolve) => {
+      notifyServerClose = () => {
+        sawServerClose = true;
+        resolve();
+      };
+    });
+
+    const server = http.createServer((req, res) => {
+      res.on("close", () => notifyServerClose());
+      sendFile(req, res, file);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      await new Promise<void>((resolve) => {
+        const req = http.get(`http://127.0.0.1:${port}/`, (res) => {
+          res.on("error", () => {});
+          // Abort immediately without consuming the body.
+          res.destroy();
+        });
+        req.on("error", () => {});
+        const timer = setTimeout(resolve, 1000);
+        timer.unref?.();
+        // resolve as soon as the abort has been issued and processed
+        setImmediate(() => resolve());
+      });
+
+      await Promise.race([
+        serverClosed,
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 1000);
+          timer.unref?.();
+        }),
+      ]);
+      expect(sawServerClose).toBe(true);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("runs onShutdown even when handle.close() throws", async () => {
+    const onShutdown = vi.fn();
+    const running = await runHttp({
+      createServer: () => buildServer({ name: "kit-http-test", version: "0.1.0", tools: [echo] }),
+      host: "127.0.0.1",
+      port: 0,
+      handleSignals: false,
+      shutdownTimeoutMs: 200,
+      auth: { token: "secret" },
+      onShutdown,
+    });
+
+    const server = running.server;
+    const originalClose = server.close.bind(server);
+    server.close = ((...args: unknown[]) => {
+      originalClose(...(args as []));
+      throw new Error("close failed");
+    }) as typeof server.close;
+
+    try {
+      await expect(running.close()).rejects.toThrow("close failed");
+      expect(onShutdown).toHaveBeenCalledTimes(1);
+    } finally {
+      server.close = originalClose;
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => {
+        if (!server.listening) resolve();
+        else server.close(() => resolve());
+      });
+    }
   });
 });

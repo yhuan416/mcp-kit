@@ -70,6 +70,15 @@ Do not pre-format values into strings in new code.
 3. the request `Host` header (plus `X-Forwarded-Proto`);
 4. `fallbackPublicUrl`.
 
+Every source must be a valid `http`/`https` URL. Values with credentials
+(`user:pass@`), a query string, or a fragment are rejected, and an invalid
+value is treated as not configured: it is skipped in favor of the next source
+and never appears in `deployment.publicUrl`. `fallbackPublicUrl` is not a raw
+fallback: it is validated the same way, so an invalid value means no
+`deployment.publicUrl` at all. A `Host` header port outside 0-65535 makes that
+source invalid. Valid values are normalized (WHATWG `URL`: origin + path, with
+trailing slashes on the path removed).
+
 Do not build it from `os.hostname()`: in a container that is a meaningless
 container id.
 

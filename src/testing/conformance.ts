@@ -9,7 +9,13 @@ export interface ConformanceIssue {
 
 const TOOL_NAME = /^[a-z][a-z0-9_-]{0,127}$/;
 const SECRET_KEY =
-  /^(token|password|secret|api[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token)$/i;
+  /^(token|password|secret|api[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer[_-]?token|secret[_-]?key|credentials?)$/i;
+const TOOL_ANNOTATION_HINTS = [
+  "readOnlyHint",
+  "destructiveHint",
+  "idempotentHint",
+  "openWorldHint",
+] as const;
 
 export interface ConformanceOptions {
   /** Require a `service_info` tool. Defaults to true. */
@@ -52,19 +58,26 @@ export function checkToolDefinitions(
         message: `${tool.name}: description is required`,
       });
     }
-    if (!tool.inputSchema?.["~standard"]) {
+    const standard = tool.inputSchema?.["~standard"];
+    if (!standard || typeof standard.validate !== "function") {
       issues.push({
         level: "error",
         code: "TOOL_SCHEMA_MISSING",
         message: `${tool.name}: inputSchema must be a Standard Schema`,
       });
     }
-    if (!tool.annotations) {
-      issues.push({
-        level: "warn",
-        code: "TOOL_ANNOTATIONS_MISSING",
-        message: `${tool.name}: add readOnly/destructive/idempotent/openWorld annotations`,
-      });
+    const annotations: Record<string, unknown> =
+      tool.annotations && typeof tool.annotations === "object"
+        ? (tool.annotations as Record<string, unknown>)
+        : {};
+    for (const hint of TOOL_ANNOTATION_HINTS) {
+      if (typeof annotations[hint] !== "boolean") {
+        issues.push({
+          level: "warn",
+          code: "TOOL_ANNOTATIONS_MISSING",
+          message: `${tool.name}: annotations.${hint} must be a boolean`,
+        });
+      }
     }
   }
 

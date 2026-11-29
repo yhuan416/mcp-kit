@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.2.1 - 2026-11-29
+
+Robustness patch: no new features.
+
+Fixed:
+
+- `InfoEndpoint.handle` returns `500 SERIALIZATION_ERROR` when response
+  serialization fails instead of throwing.
+- The `service_info` tool computes `publicUrl` from the HTTP request context
+  (`ctx.http`), matching `GET /info`.
+- `/ready` HEAD responses no longer fail on unserializable readiness payloads.
+- `dirStats` tolerates `null` options.
+- Non-`http(s)`/invalid `publicUrl` values are never emitted in
+  `deployment.publicUrl`; `Host` header ports are range-checked (0-65535).
+- `runHttp` removes its temporary listen-time `error` listener after a
+  successful `listen`.
+- `jsonError` / `jsonRpcError` send `Cache-Control: no-store`.
+- `close()` runs `onShutdown` in a `finally`, even when `handle.close()`
+  rejects.
+- File downloads: removed an unreachable `500` branch; stream errors destroy
+  the stream and response; reading stops when the client disconnects;
+  `416` responses include `X-Content-Type-Options: nosniff`.
+- `envBool` treats blank/whitespace-only values as unset (falls back to
+  `fallback`).
+- `readSecret` treats a pure-whitespace `NAME` as unset and still consults
+  `NAME_FILE`.
+
+Changed:
+
+- **`fallbackPublicUrl` no longer falls back blindly.** An invalid
+  `fallbackPublicUrl` (non-`http(s)`, credentials, query, fragment, or
+  malformed) is treated as not configured and never appears in
+  `deployment.publicUrl`; it is no longer appended raw when nothing else
+  resolves. Public URLs are
+  normalized (WHATWG `URL`, trailing slashes removed); invalid `publicUrl` /
+  `publicUrlEnv` values fall through to the next source. (Behavior change.)
+- `runHttp` non-loopback guard accepts an explicit `auth.allowAnonymous: true`
+  in addition to top-level `allowAnonymous: true`; only explicit `true`
+  counts, and an empty `auth` object still requires auth.
+- **Conformance checks are stricter.** `checkToolDefinitions` now requires
+  `inputSchema` to be a Standard Schema with a `~standard.validate` function
+  (`TOOL_SCHEMA_MISSING`), and requires all four annotation hints
+  (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) to be
+  present and boolean, emitting one `TOOL_ANNOTATIONS_MISSING` warning per
+  missing/non-boolean hint; downstream CI conformance runs may see new
+  warnings/errors. (Behavior change.)
+- Conformance secret-key scan expands the recognized secret key names
+  (`auth_token`, `bearer_token`, `secret_key`, `credentials`).
+
 ## 0.2.0
 
 Second review pass: security hardening plus a few behavior/type corrections.

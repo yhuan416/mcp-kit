@@ -43,9 +43,14 @@ await runHttp({
   `ctx.auth` / `ctx.principal`.
 - **Loopback binds may run without auth. Non-loopback binds require auth unless
   `allowAnonymous: true` is set explicitly.**
-- With a token configured, `allowAnonymous: true` also lets requests without a
-  valid token through as the configured `clientId` (or `anonymous`). Use it only
-  for genuinely public deployments.
+- With `allowAnonymous: true`, requests **without an `Authorization` header**
+  are admitted as anonymous. Requests that do carry an `Authorization` header
+  are still verified: empty, malformed, or invalid tokens are rejected with
+  `401`, and a request with a valid token is authenticated normally. Anonymous
+  requests receive a fixed `AuthInfo` — `clientId: "anonymous"`, `scopes: []`,
+  empty `token`; they never inherit the configured `clientId` or `scopes`.
+  `allowAnonymous` may be set top-level or as `auth.allowAnonymous` (only an
+  explicit `true` counts). Use it only for genuinely public deployments.
 
 Prefer `NAME_FILE` for container secrets:
 
@@ -70,9 +75,27 @@ MY_SERVICE_HTTP_ALLOWED_ORIGINS=https://app.example.com
 ```
 
 Requests with a disallowed Host/Origin receive `403`. Requests without an
-`Origin` header pass (non-browser MCP clients usually omit it). If only one of
-`allowedHosts` / `allowedOrigins` is configured, the other is enforced from the
-same hostnames; an Origin with a mismatched hostname is rejected.
+`Origin` header pass (non-browser MCP clients usually omit it).
+
+**Matching is hostname-based; ports are not part of hostname matching**
+(comparison is case-insensitive):
+
+- `Host` matching ignores ports on both sides: `example.com`,
+  `example.com:8787`, and `example.com:9999` match allowlist entry
+  `example.com`, whatever port the request uses, and a port inside an
+  `allowedHosts` entry is ignored. The loopback defaults list ports for
+  readability, but matching does not require them.
+- An `Origin` is checked by hostname against the allowed hostnames; an
+  `Origin` whose hostname does not match is rejected.
+- Exception: when `allowedOrigins` is set explicitly, the `Origin` value
+  itself must match one of the listed origins exactly (scheme, hostname, and
+  port as listed; no trailing slash); only the separate `Host` check and
+  `allowedOrigins`-derived hostnames are port-insensitive.
+
+If only one of `allowedHosts` / `allowedOrigins` is configured, the other is
+enforced from the same hostnames: `allowedHosts` entries provide hostnames
+directly, `allowedOrigins` entries are reduced to their hostname, and ports
+are not part of that hostname matching.
 
 ## Status codes
 

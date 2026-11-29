@@ -45,6 +45,20 @@ describe("readSecret", () => {
     expect(() => readSecret("TOKEN", { env: { TOKEN_FILE: join(dir, "missing") } })).toThrow();
     expect(() => readSecret("TOKEN", { env: { TOKEN_FILE: empty } })).toThrow();
   });
+
+  it("treats pure-whitespace values as unset", () => {
+    expect(readSecret("TOKEN", { env: { TOKEN: "   " } })).toBeUndefined();
+    expect(readSecret("TOKEN", { env: { TOKEN: " \t\n " } })).toBeUndefined();
+  });
+
+  it("treats pure-whitespace values as unset and falls back to NAME_FILE", () => {
+    const dir = tempDir();
+    const file = join(dir, "token");
+    writeFileSync(file, "  secret-from-file\n");
+    expect(readSecret("TOKEN", { env: { TOKEN: "   ", TOKEN_FILE: file } })).toBe(
+      "secret-from-file",
+    );
+  });
 });
 
 describe("env helpers", () => {
@@ -60,6 +74,19 @@ describe("env helpers", () => {
   it("rejects invalid values", () => {
     expect(() => envInt("PORT", { env: { PORT: "abc" } })).toThrow();
     expect(() => envBool("FLAG", { env: { FLAG: "maybe" } })).toThrow();
+  });
+
+  it("envBool treats blank values as unset (fallback)", () => {
+    expect(envBool("FLAG", { env: { FLAG: "   " }, fallback: true })).toBe(true);
+    expect(envBool("FLAG", { env: { FLAG: " \t\n " }, fallback: false })).toBe(false);
+    expect(envBool("FLAG", { env: { FLAG: "   " } })).toBeUndefined();
+    expect(envBool("FLAG", { env: { FLAG: " true " }, fallback: false })).toBe(true);
+    expect(envBool("FLAG", { env: { FLAG: "   \n" }, fallback: true })).toBe(true);
+  });
+
+  it("envList and envInt keep blank handling unchanged", () => {
+    expect(envList("LIST", { env: { LIST: "   " }, fallback: ["x"] })).toEqual(["x"]);
+    expect(envInt("PORT", { env: { PORT: "   " }, fallback: 42 })).toBe(42);
   });
 });
 
